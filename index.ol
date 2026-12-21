@@ -1,0 +1,39 @@
+//! orm — typed, immutable Data Mapper and query builder for SQLite and PostgreSQL.
+
+use lib.macro
+share use lib.macro { schema, model }
+
+share use lib.error { OrmError, format_error, classify_db_error }
+share use lib.schema {
+    Dialect, ColumnKind, ReferenceSpec, ColumnSpec, ColumnRef, IndexSpec, RelationSpec,
+    col_int, col_float, col_text, col_bool, col_bytes, col_json, col_timestamp, col_date, col_uuid,
+    has_many, belongs_to, has_one, many_to_many,
+    col_ref, is_col_nullable, define_table, table_alias, column_spec_of, decode_column_value,
+}
+share use lib.expr {
+    Expr, OrderTerm, col_expr, param, raw_expr,
+    eq, neq, lt, lte, gt, gte, like, ilike,
+    in_list, between, is_null, is_not_null,
+    and_, or_, not_,
+    sql_func, count_all, count_col, sum_col, avg_col, min_col, max_col, as_alias,
+    asc, desc, in_subquery, exists_subquery,
+}
+share use lib.query {
+    JoinKind, JoinClause, CteClause, PreloadSpec, Query,
+    from, select, select_cols, distinct, where, or_where,
+    join, left_join, right_join, group_by, having, order_by,
+    limit, offset, with_cte, with_deleted, only_deleted, for_update,
+    preload, preload_with, after_cursor,
+}
+share use lib.dialect {
+    CompiledSql, quote_ident, to_sql, compile_count,
+    compile_insert, compile_insert_many, compile_update, compile_upsert,
+    compile_delete_by_pk, compile_update_all, compile_delete_all,
+}
+share use lib.adapter {
+    QueryRecord, Repo,
+    sqlite_repo, postgres_repo, with_schemas,
+    recording_repo, recorded_queries, query_count, clear_recorded,
+    all, all_maps, one, one_or_err, find, count, exists,
+    raw_query, raw_query_one, raw_execute,
+}

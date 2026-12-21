@@ -1,0 +1,5 @@
+# OS noise
+.DS_Store
+# olang's own folders
+.olang/
+.build/
