@@ -1,8 +1,8 @@
 //! Database repo wrappers for SQLite and PostgreSQL, query recording, and reads.
 
 use lib.error { OrmError, NotFound, MultipleRows, DecodeFailed, classify_db_error }
-use lib.schema { Dialect, col_ref }
-use lib.expr { eq }
+use lib.schema { Dialect, col_ref, pk_columns }
+use lib.expr { Expr, eq, and_ }
 use lib.query { Query, from, where, limit }
 use lib.dialect { to_sql, compile_count }
 
@@ -78,7 +78,7 @@ share fn query_count(repo: Repo) -> Int =
 share fn clear_recorded(repo: Repo) =
     if repo.recorder != () => cell.set(repo.recorder, [])
 
-fn record_event(repo: Repo, sql: String, params: [Any], duration_ms: Int, row_count: Int, tag: String) = {
+share fn record_event(repo: Repo, sql: String, params: [Any], duration_ms: Int, row_count: Int, tag: String) = {
     let entry: QueryRecord = { sql, params, duration_ms, rows: row_count, tag }
     if repo.recorder != () => {
         cell.update(repo.recorder, (xs) => xs + [entry])
@@ -195,13 +195,27 @@ share fn one(repo: Repo, query: Query) -> Result<Any, OrmError> = {
     else => Ok(rows[0])
 }
 
+/// The condition that picks one row by its key: `id` is the key's value, or
+/// for a key of several columns a map, record or row that has them all.
+share fn key_condition(schema, id) -> Result<Expr, OrmError> = {
+    let keys = pk_columns(schema)
+    if len(keys) == 0 => return Err(DecodeFailed(schema.table, "table has no primary key"))
+    if id == () => return Err(DecodeFailed(schema.table, "the key is ()"))
+    let ty = typeof(id)
+    let is_row = ty == "Map" || ty == "Object" || ty == schema.model
+    if len(keys) > 1 && !is_row => return Err(DecodeFailed(schema.table, `the key is ${join(keys, " and ")}: pass a map with both`))
+    let mut parts = []
+    for key in keys {
+        let value = if is_row => map_get(id, key) else => id
+        if value == () => return Err(DecodeFailed(schema.table, `the key has no '${key}'`))
+        let cref = { ...col_ref(schema.table, key, map_get(schema.columns, key).kind), alias: schema.alias ?? () }
+        parts = parts + [eq(cref, value)]
+    }
+    Ok(and_(parts))
+}
+
 share fn find(repo: Repo, schema, id) -> Result<Any, OrmError> = {
-    let pk_name = schema.pk ?? ()
-    if pk_name == () => return Err(DecodeFailed(schema.table, "table has no primary key"))
-    let pk_spec = map_get(schema.columns, pk_name)
-    let pk_col = col_ref(schema.table, pk_name, pk_spec.kind)
-    let q = from(schema) |> where(eq(pk_col, id)) |> limit(1)
-    let item = one(repo, q)?
+    let item = one(repo, from(schema) |> where(key_condition(schema, id)?))?
     if item == () => Err(NotFound(`${schema.table}/${show(id)}`)) else => Ok(item)
 }
 

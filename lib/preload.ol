@@ -9,6 +9,7 @@ use lib.adapter { Repo, all_maps, decode_rows, query_raw_maps }
 
 let OWNER_KEY_ALIAS = "_orm_owner_key"
 
+// Unlike row_map, this keeps the relations already loaded.
 fn to_row_map(schema, record) -> Map = {
     let ty = typeof(record)
     if ty == "Map" => record
@@ -17,13 +18,11 @@ fn to_row_map(schema, record) -> Map = {
 }
 
 fn unique_non_null(values: [Any]) -> [Any] = {
-    let mut out = []
+    let mut seen = #{}
     for val in values {
-        if val != () && !contains(out, val) => {
-            out = out + [val]
-        }
+        if val != () => { seen = map_set(seen, key_str(val), val) }
     }
-    out
+    map_values(seen)
 }
 
 fn resolve_target_schema(repo: Repo, table_name: String) -> Result<Any, OrmError> = {

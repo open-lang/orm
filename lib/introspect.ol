@@ -30,7 +30,12 @@ fn introspect_sqlite(repo: Repo) -> Result<[Map], OrmError> = {
         })
         let idx_rows = query_raw_maps(repo, `PRAGMA index_list(${quote_ident(tbl_name)})`, [], "introspect_indexes")?
         let mut indexes = []
+        let mut unique_columns = []
         for idx in idx_rows {
+            if (idx.origin ?? "") == "u" => {
+                let parts = query_raw_maps(repo, `PRAGMA index_info(${quote_ident(idx.name)})`, [], "introspect_index_info")?
+                if len(parts) == 1 => { unique_columns = unique_columns + [parts[0].name] }
+            }
             if !str.starts_with(idx.name ?? "", "sqlite_autoindex_") => {
                 let info_rows = query_raw_maps(repo, `PRAGMA index_info(${quote_ident(idx.name)})`, [], "introspect_index_info")?
                 indexes = indexes + [#{
@@ -44,6 +49,7 @@ fn introspect_sqlite(repo: Repo) -> Result<[Map], OrmError> = {
             "table": tbl_name,
             "columns": cols,
             "indexes": indexes,
+            "unique_columns": unique_columns,
         }]
     }
     Ok(tables)
@@ -113,6 +119,7 @@ fn information_schema_type(declared: String) -> String = match declared {
 share fn check_drift(repo: Repo, schemas: [Any]) -> Result<[Map], OrmError> = {
     let live_list = introspect(repo)?
     let live_tables = live_table_map(live_list)
+    let knows_keys = match repo.dialect { "sqlite" => true, "postgres" => false }
     let mut declared_names = []
     let mut findings = []
 
@@ -135,8 +142,18 @@ share fn check_drift(repo: Repo, schemas: [Any]) -> Result<[Map], OrmError> = {
                         findings = findings + [#{ "kind": "type_mismatch", "table": s.table, "column": cname, "detail": `${s.table}.${cname}: expected ${expected}, got ${actual}` }]
                     }
                     let expected_nn = spec.not_null
-                    if expected_nn && !spec.pk && !live_c.not_null => {
-                        findings = findings + [#{ "kind": "nullability_mismatch", "table": s.table, "column": cname, "detail": `${s.table}.${cname}: expected NOT NULL` }]
+                    if !spec.pk && expected_nn != live_c.not_null => {
+                        let wanted = if expected_nn => "NOT NULL" else => "a column that takes NULL"
+                        findings = findings + [#{ "kind": "nullability_mismatch", "table": s.table, "column": cname, "detail": `${s.table}.${cname}: expected ${wanted}` }]
+                    }
+                    // introspect knows keys and unique columns on SQLite only
+                    if knows_keys => {
+                        if spec.pk != live_c.pk => {
+                            findings = findings + [#{ "kind": "key_mismatch", "table": s.table, "column": cname, "detail": `${s.table}.${cname}: expected ${if spec.pk => "to be in" else => "not to be in"} the primary key` }]
+                        }
+                        if !spec.pk && spec.unique != contains(live_t.unique_columns, cname) => {
+                            findings = findings + [#{ "kind": "unique_mismatch", "table": s.table, "column": cname, "detail": `${s.table}.${cname}: expected ${if spec.unique => "UNIQUE" else => "no UNIQUE"}` }]
+                        }
                     }
                 }
             }
@@ -150,6 +167,11 @@ share fn check_drift(repo: Repo, schemas: [Any]) -> Result<[Map], OrmError> = {
                 let iname = idx.name ?? `idx_${s.table}_${join(idx.cols, "_")}`
                 if !contains(live_idx_names, iname) => {
                     findings = findings + [#{ "kind": "missing_index", "table": s.table, "index": iname, "detail": `index '${iname}' is missing` }]
+                } else if knows_keys => {
+                    let live = first(filter(live_t.indexes, (i) => i.name == iname))
+                    if live.cols != idx.cols || live.unique != (idx.unique ?? false) => {
+                        findings = findings + [#{ "kind": "index_mismatch", "table": s.table, "index": iname, "detail": `index '${iname}' has other columns or uniqueness` }]
+                    }
                 }
             }
         }

@@ -1,6 +1,6 @@
 //! Immutable pipeline query value and builders.
 
-use lib.expr { Expr, OrderTerm, to_col_expr, or_ }
+use lib.expr { Expr, OrderTerm, to_col_expr, and_, or_ }
 
 share type JoinKind = "INNER" | "LEFT" | "RIGHT"
 
@@ -75,9 +75,10 @@ share fn distinct(query: Query) -> Query =
 share fn where(query: Query, expr: Expr) -> Query =
     { ...query, wheres: query.wheres + [expr] }
 
+/// Everything the query asks for so far, or else `expr`.
 share fn or_where(query: Query, expr: Expr) -> Query = {
     let next_wheres = if len(query.wheres) == 0 => [expr]
-        else => [or_(query.wheres + [expr])]
+        else => [or_([and_(query.wheres), expr])]
     { ...query, wheres: next_wheres }
 }
 

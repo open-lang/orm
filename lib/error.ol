@@ -58,6 +58,9 @@ fn classify_sqlite_error(message: String) -> OrmError = {
         let parsed = if len(parts) > 0 => unwrap_or(str.parse_int(parts[0]), 0) else => 0
         return Timeout(parsed)
     }
+    if str.contains(message, "database is locked") || str.contains(message, "database table is locked") => {
+        return SerializationFailure(message)
+    }
     if str.contains(message, "interrupted") => {
         return Timeout(0)
     }
@@ -70,7 +73,7 @@ fn classify_postgres_error(message: String) -> OrmError = {
     if code == "23503" => return ForeignKeyViolation(extract_pg_target(message), message)
     if code == "23502" => return NotNullViolation(extract_pg_target(message), message)
     if code == "23514" => return CheckViolation(extract_pg_target(message), message)
-    if code == "40001" => return SerializationFailure(message)
+    if code == "40001" || code == "40P01" => return SerializationFailure(message)
     if code == "57014" => return Timeout(0)
     SqlError(code, message)
 }

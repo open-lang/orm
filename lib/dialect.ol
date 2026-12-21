@@ -1,6 +1,6 @@
 //! SQL compiler for SQLite and PostgreSQL dialects.
 
-use lib.schema { Dialect, ColumnRef }
+use lib.schema { Dialect, ColumnRef, pk_columns }
 use lib.expr { Expr, OrderTerm }
 use lib.query { Query }
 
@@ -8,6 +8,10 @@ share type CompiledSql = {
     sql: String,
     params: [Any],
 }
+
+// SQLite binds 32,766 values in a statement at most. A list longer than
+// this goes in as one JSON value.
+let MANY_VALUES = 500
 
 type CompilerState = {
     dialect: Dialect,
@@ -33,14 +37,11 @@ fn push_param(state: CompilerState, value) -> (String, CompilerState) = {
 
 fn normalize_param_value(dialect: Dialect, col_kind: String, value) = {
     if value == () => return ()
-    match dialect {
-        "sqlite" => {
-            if col_kind == "bool" && typeof(value) == "Bool" => return if value => 1 else => 0
-            if col_kind == "json" && typeof(value) != "String" => return unwrap(json.stringify(value))
-            value
-        },
-        "postgres" => value,
-    }
+    if col_kind == "json" => return unwrap(json.stringify(value))
+    if col_kind == "float" && typeof(value) == "Int" => return to_float(value)
+    if (col_kind == "date" || col_kind == "timestamp") && typeof(value) != "String" => return to_string(value)
+    if dialect == "sqlite" && col_kind == "bool" && typeof(value) == "Bool" => return if value => 1 else => 0
+    value
 }
 
 fn renumber_raw_sql(sql: String, raw_params: [Any], state: CompilerState) -> (String, CompilerState) = {
@@ -116,6 +117,10 @@ fn compile_expr(expr: Expr, state: CompilerState) -> (String, CompilerState) = m
                 (`${col_sql} = ANY(${ph})`, s1)
             },
             "sqlite" => {
+                if len(values) > MANY_VALUES && cref.col_type != "bytes" && cref.col_type != "float" => {
+                    let (ph, s1) = push_param(state, unwrap(json.stringify(map(values, (item) => normalize_param_value("sqlite", cref.col_type, item)))))
+                    return (`${col_sql} IN (SELECT value FROM json_each(${ph}))`, s1)
+                }
                 let mut cur = state
                 let mut marks = []
                 for item in values {
@@ -183,8 +188,14 @@ fn compile_bool_group(items: [Expr], sep: String, empty_sql: String, state: Comp
     else => (`(${join(parts, sep)})`, cur)
 }
 
+// ORDER BY and GROUP BY name an aliased expression by its alias.
+fn compile_by_name(expr: Expr, state: CompilerState) -> (String, CompilerState) = match expr {
+    Alias(_, alias_name) => (quote_ident(alias_name), state),
+    _ => compile_expr(expr, state),
+}
+
 fn compile_order_term(term: OrderTerm, state: CompilerState) -> (String, CompilerState) = {
-    let (expr_sql, s1) = compile_expr(term.expr, state)
+    let (expr_sql, s1) = compile_by_name(term.expr, state)
     let base = `${expr_sql} ${term.direction}`
     let full = if term.nulls == () => base else => `${base} NULLS ${term.nulls}`
     (full, s1)
@@ -248,7 +259,7 @@ fn compile_select(query: Query, state: CompilerState) -> (String, CompilerState)
     if len(query.group_by) > 0 => {
         let mut g_parts = []
         for g in query.group_by {
-            let (g_sql, s1) = compile_expr(g, cur)
+            let (g_sql, s1) = compile_by_name(g, cur)
             g_parts = g_parts + [g_sql]
             cur = s1
         }
@@ -307,9 +318,11 @@ share fn to_sql(query: Query, dialect: Dialect) -> CompiledSql = {
 }
 
 share fn compile_count(query: Query, dialect: Dialect) -> CompiledSql = {
-    let stripped = { ...query, select: [], orders: [], limit: (), offset: () }
-    let (inner_sql, s1) = compile_select(stripped, { dialect, params: [] })
+    let stripped = { ...query, orders: [], limit: (), offset: () }
     if query.distinct || len(query.group_by) > 0 => {
+        // PostgreSQL has no `table.*` in a grouped select.
+        let counted = if len(query.select) == 0 && len(query.group_by) > 0 => { ...stripped, select: query.group_by } else => stripped
+        let (inner_sql, s1) = compile_select(counted, { dialect, params: [] })
         { sql: `SELECT COUNT(*) AS "count" FROM (${inner_sql}) AS "_orm_count"`, params: s1.params }
     } else => {
         let count_q = { ...stripped, select: [Agg("COUNT", ())] }
@@ -342,21 +355,20 @@ share fn compile_insert(schema, data: Map, dialect: Dialect, returning: Bool = t
 }
 
 share fn compile_insert_many(schema, cols: [String], rows: [Map], dialect: Dialect) -> CompiledSql = {
-    let mut cur: CompilerState = { dialect, params: [] }
-    let col_sqls = map(cols, quote_ident)
-    let mut tuples = []
+    let kinds = map(cols, (col) => col_kind_of(schema, col))
+    let width = len(cols)
+    let mut params = []
     for row in rows {
-        let mut marks = []
-        for col in cols {
-            let raw = normalize_param_value(dialect, col_kind_of(schema, col), map_get(row, col))
-            let (ph, s1) = push_param(cur, raw)
-            marks = marks + [ph]
-            cur = s1
-        }
-        tuples = tuples + [`(${join(marks, ", ")})`]
+        for i in 0..width { params = params + [normalize_param_value(dialect, kinds[i], map_get(row, cols[i]))] }
     }
-    let sql = `INSERT INTO ${quote_ident(schema.table)} (${join(col_sqls, ", ")}) VALUES ${join(tuples, ", ")}`
-    { sql, params: cur.params }
+    let tuples = match dialect {
+        "sqlite" => {
+            let marks = "(" + join(map(cols, (_col) => "?"), ", ") + ")"
+            map(rows, (_row) => marks)
+        },
+        "postgres" => map(range(0, len(rows)), (r) => "(" + join(map(range(1, width + 1), (i) => `$${r * width + i}`), ", ") + ")"),
+    }
+    { sql: `INSERT INTO ${quote_ident(schema.table)} (${join(map(cols, quote_ident), ", ")}) VALUES ${join(tuples, ", ")}`, params }
 }
 
 share fn compile_update(schema, data: Map, pk_value, lock_value, dialect: Dialect, returning: Bool = true) -> CompiledSql = {
@@ -374,9 +386,14 @@ share fn compile_update(schema, data: Map, pk_value, lock_value, dialect: Dialec
         let q_lock = quote_ident(lock_col)
         sets = sets + [`${q_lock} = ${q_lock} + 1`]
     }
-    let (pk_ph, s2) = push_param(cur, pk_value)
-    cur = s2
-    let mut where_sql = `${quote_ident(schema.pk)} = ${pk_ph}`
+    let keys = pk_columns(schema)
+    let mut key_sqls = []
+    for key in keys {
+        let (pk_ph, s2) = push_param(cur, if len(keys) == 1 => pk_value else => map_get(pk_value, key))
+        key_sqls = key_sqls + [`${quote_ident(key)} = ${pk_ph}`]
+        cur = s2
+    }
+    let mut where_sql = join(key_sqls, " AND ")
     if lock_col != () && lock_value != () => {
         let (lk_ph, s3) = push_param(cur, lock_value)
         where_sql = `${where_sql} AND ${quote_ident(lock_col)} = ${lk_ph}`
@@ -391,15 +408,22 @@ share fn compile_update(schema, data: Map, pk_value, lock_value, dialect: Dialec
 
 share fn compile_upsert(schema, data: Map, conflict_cols: [String], update_cols: [String] | (), dialect: Dialect, returning: Bool = true) -> CompiledSql = {
     let ins = compile_insert(schema, data, dialect, false)
-    let conflicts = join(map(conflict_cols, quote_ident), ", ")
     let targets = update_cols ?? filter(map_keys(data), (c) => !contains(conflict_cols, c))
-    let action = if len(targets) == 0 => "DO NOTHING"
-        else => {
-            let assigns = map(targets, (c) => `${quote_ident(c)} = excluded.${quote_ident(c)}`)
-            `DO UPDATE SET ${join(assigns, ", ")}`
-        }
     let ret = if returning => " RETURNING *" else => ""
-    { sql: `${ins.sql} ON CONFLICT (${conflicts}) ${action}${ret}`, params: ins.params }
+    { sql: `${ins.sql} ${on_conflict_sql(schema, conflict_cols, targets)}${ret}`, params: ins.params }
+}
+
+/// What an insert does with a row that is there. A write that changes the
+/// row also moves its lock column on, as an update does.
+share fn on_conflict_sql(schema, conflict_cols: [String], update_cols: [String]) -> String = {
+    let conflicts = join(map(conflict_cols, quote_ident), ", ")
+    let lock_col = schema.lock_column ?? ()
+    let targets = filter(update_cols, (c) => c != lock_col)
+    if len(targets) == 0 => return `ON CONFLICT (${conflicts}) DO NOTHING`
+    let assigns = map(targets, (c) => `${quote_ident(c)} = excluded.${quote_ident(c)}`)
+    let changes_row = any(targets, (c) => !contains(conflict_cols, c))
+    let bump = if lock_col != () && changes_row => [`${quote_ident(lock_col)} = ${quote_ident(schema.table)}.${quote_ident(lock_col)} + 1`] else => []
+    `ON CONFLICT (${conflicts}) DO UPDATE SET ${join(assigns + bump, ", ")}`
 }
 
 share fn compile_delete_by_pk(schema, pk_value, dialect: Dialect) -> CompiledSql = {

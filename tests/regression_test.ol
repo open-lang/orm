@@ -88,6 +88,7 @@ test "a changed Postgres column gets a statement for each thing that changed" {
         "ALTER TABLE \"t\" ALTER COLUMN \"n\" DROP DEFAULT",
         "ALTER TABLE \"t\" ALTER COLUMN \"n\" TYPE BIGINT USING \"n\"::BIGINT",
         "ALTER TABLE \"t\" ALTER COLUMN \"n\" SET DEFAULT 1",
+        "UPDATE \"t\" SET \"n\" = 1 WHERE \"n\" IS NULL",
         "ALTER TABLE \"t\" ALTER COLUMN \"n\" SET NOT NULL",
         "ALTER TABLE \"t\" DROP CONSTRAINT \"t_n_key\"",
         "ALTER TABLE \"t\" ADD CONSTRAINT \"t_n_check\" CHECK (n > 0)",

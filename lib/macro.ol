@@ -67,11 +67,8 @@ meta fn opt_bool(opts_fields, key) = {
     let node = find_field(opts_fields, key)
     if node == () => false
     else if node.kind == "bool" => node.value
-    else => false
+    else => raise(`@schema: option '${key}' must be true or false`)
 }
-
-meta fn opt_present(opts_fields, key) =
-    find_field(opts_fields, key) != ()
 
 meta fn lit_or_unit(val) =
     if val == () => "()" else => meta.lit(val)
@@ -152,15 +149,15 @@ meta fn schema(decl) = {
         if call.kind != "call" => raise(`@schema: column '${cname}' must call a col_* helper`)
         let kind = col_fn_to_kind(call.target)
         if kind == () => raise(`@schema: column '${cname}' uses unknown helper '${call.target}'`)
+        if len(call.args) > 0 && call.args[0].kind != "object" => raise(`@schema: the options of column '${cname}' must be written as a record literal`)
         let opts_fields = if len(call.args) > 0 && call.args[0].kind == "object" => call.args[0].fields else => []
         let is_pk = opt_bool(opts_fields, "pk")
         let is_not_null = opt_bool(opts_fields, "not_null")
-        let has_default = opt_present(opts_fields, "default")
         let is_lock = opt_bool(opts_fields, "lock")
         let is_sd = opt_bool(opts_fields, "soft_delete")
         let is_auto_create = opt_bool(opts_fields, "auto_create")
         let is_auto_update = opt_bool(opts_fields, "auto_update")
-        let is_nullable = !is_pk && !is_not_null && !has_default && !is_auto_create && !is_auto_update
+        let is_nullable = !is_pk && !is_not_null && !is_auto_create && !is_auto_update
 
         if is_pk && pk_name == () => { pk_name = cname }
         if is_lock => {

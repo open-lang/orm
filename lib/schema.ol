@@ -135,7 +135,48 @@ share fn col_ref(table_name: String, column_name: String, col_kind: ColumnKind) 
 }
 
 share fn is_col_nullable(spec: ColumnSpec) -> Bool =
-    !spec.pk && !spec.not_null && !spec.has_default
+    !spec.pk && !spec.not_null && !spec.auto_create && !spec.auto_update
+
+/// The names of the primary key's columns, in the table's order.
+share fn pk_columns(schema) -> [String] =
+    filter(schema.column_names, (name) => map_get(schema.columns, name).pk)
+
+/// A row as a map of the table's columns: a struct, a map or a record.
+/// What else a map holds, such as a preloaded relation, is left out.
+share fn row_map(schema, row) -> Map = {
+    let ty = typeof(row)
+    if ty != "Map" && ty != "Object" => return (schema.encode)(row)
+    let mut out = #{}
+    for name in schema.column_names {
+        if map_has_key(row, name) => { out = map_set(out, name, map_get(row, name)) }
+    }
+    out
+}
+
+/// What keeps `data` from being written to the table: each field that is
+/// no column, or whose value is not of the column's type, with why.
+share fn type_errors(schema, data: Map) -> Map = {
+    let mut errors = #{}
+    for name in map_keys(data) {
+        let spec = map_get(schema.columns, name)
+        let value = map_get(data, name)
+        let problem = if spec == () => "is not a column"
+            else if value == () => ()
+            else => type_problem(spec.kind, typeof(value))
+        if problem != () => { errors = map_set(errors, name, [problem]) }
+    }
+    errors
+}
+
+fn type_problem(kind: ColumnKind, ty: String) -> String | () = match kind {
+    "int" => if ty == "Int" => () else => "must be an Int",
+    "float" => if ty == "Float" || ty == "Int" => () else => "must be a Float",
+    "bool" => if ty == "Bool" => () else => "must be a Bool",
+    "bytes" => if ty == "Bytes" => () else => "must be Bytes",
+    "timestamp" | "date" => if ty == "String" || ty == "Date" => () else => "must be a String",
+    "text" | "uuid" => if ty == "String" => () else => "must be a String",
+    "json" => (),
+}
 
 share fn define_table(spec) = {
     let table_name: String = spec.table
@@ -156,7 +197,11 @@ share fn define_table(spec) = {
         if cs.auto_update => { updated_name = name }
         refs = map_set(refs, name, col_ref(table_name, name, cs.kind))
     }
-    let decoder = (row: Map) -> Result<Map, String> => decode_dynamic_row(table_name, col_map, names, row)
+    let plan = map(names, (name) => {
+        let cs = map_get(col_map, name)
+        { name, kind: cs.kind, required: !is_col_nullable(cs), plain: plain_type(cs.kind) }
+    })
+    let decoder = (row: Map) -> Result<Map, String> => decode_dynamic_row(table_name, plan, row)
     let encoder = (rec) -> Map => encode_dynamic_row(names, rec)
     {
         table: table_name,
@@ -197,13 +242,23 @@ share fn table_alias(schema, alias_name: String) = {
 share fn column_spec_of(schema, column_name: String) =
     map_get(schema.columns, column_name)
 
-fn decode_dynamic_row(table_name: String, col_map, names: [String], row: Map) -> Result<Map, String> = {
+// The type a stored value has when it needs no decoding.
+fn plain_type(kind: ColumnKind) -> String = match kind {
+    "int" => "Int",
+    "float" => "Float",
+    "bool" => "Bool",
+    "bytes" => "Bytes",
+    "json" => "",
+    "text" | "timestamp" | "date" | "uuid" => "String",
+}
+
+fn decode_dynamic_row(table_name: String, plan, row: Map) -> Result<Map, String> = {
     let mut out = #{}
-    for name in names {
-        let cs = map_get(col_map, name)
+    for col in plan {
+        let name = col.name
         let raw = map_get(row, name)
-        let decoded = decode_column_value(cs.kind, !is_col_nullable(cs), table_name, name, raw)?
-        out = map_set(out, name, decoded)
+        if typeof(raw) == col.plain => { out = map_set(out, name, raw) }
+        else => { out = map_set(out, name, decode_column_value(col.kind, col.required, table_name, name, raw)?) }
     }
     Ok(out)
 }

@@ -126,7 +126,7 @@ test "write SQL compilers encode dialect values and optimistic locks" {
     assert_eq(upd_pg.params, ["admin", 42, 3])
 
     let ups = compile_upsert(USERS, #{ "email": "a@b.com", "role": "admin" }, ["email"], ["role"], "postgres")
-    assert_true(str.contains(ups.sql, "ON CONFLICT (\"email\") DO UPDATE SET \"role\" = excluded.\"role\" RETURNING *"))
+    assert_true(str.contains(ups.sql, "ON CONFLICT (\"email\") DO UPDATE SET \"role\" = excluded.\"role\", \"version\" = \"users\".\"version\" + 1 RETURNING *"))
 
     let bulk = compile_insert_many(POSTS, ["author_id", "title"], [#{ "author_id": 1, "title": "A" }, #{ "author_id": 1, "title": "B" }], "postgres")
     assert_eq(bulk.sql, "INSERT INTO \"posts\" (\"author_id\", \"title\") VALUES ($1, $2), ($3, $4)")

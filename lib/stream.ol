@@ -1,11 +1,12 @@
 //! Cursor/offset pagination, streaming cursors with cancellation, and ods.Frame bridge.
 
 use lib.error { OrmError, DecodeFailed, SqlError, classify_db_error }
-use lib.expr { Expr, Binary, Col, Param, And, Or, eq, asc, gt, lt }
+use lib.expr { Expr, Binary, Col, Param, And, Or, IsNull, IsNotNull, asc }
+use lib.schema { Dialect, pk_columns }
 use lib.query { Query, order_by, where, limit, offset }
 use lib.dialect { to_sql }
-use lib.adapter { Repo, count, decode_rows, query_raw_maps }
-use lib.preload { all_loaded }
+use lib.adapter { Repo, count, decode_rows, query_raw_maps, record_event }
+use lib.preload { all_loaded, preload_records }
 use lib.write { insert_all }
 
 share type CursorPage = {
@@ -22,13 +23,15 @@ share type OffsetPage = {
     total_pages: Int,
 }
 
+// The primary key comes last in the order, so rows that are equal in the
+// rest have one place and no page leaves them out.
 fn ensure_order(query: Query) -> Query = {
-    if len(query.orders) > 0 => return query
-    let pk_name = query.schema.pk ?? ()
-    if pk_name == () => return query
-    let pk_spec = map_get(query.schema.columns, pk_name)
-    let cref = { kind: "col", table: query.table, name: pk_name, col_type: pk_spec.kind, alias: query.alias }
-    query |> order_by([asc(cref)])
+    if query.distinct || len(query.group_by) > 0 || len(query.select) > 0 => return query
+    let ordered = map(query.orders, (term) => order_col_name(term.expr))
+    let missing = filter(pk_columns(query.schema), (name) => !contains(ordered, name))
+    query |> order_by(map(missing, (name) => asc({
+        kind: "col", table: query.table, name, col_type: map_get(query.schema.columns, name).kind, alias: query.alias,
+    })))
 }
 
 fn order_col_name(expr: Expr) -> String | () = match expr {
@@ -36,33 +39,39 @@ fn order_col_name(expr: Expr) -> String | () = match expr {
     _ => (),
 }
 
-fn keyset_condition(orders, cursor_values: [Any]) -> Expr | () = {
-    let n = min(len(orders), len(cursor_values))
-    if n == 0 => return ()
-    let mut branches = []
-    for i in range(0, n) {
-        let mut conjuncts = []
-        for j in range(0, i) {
-            conjuncts = conjuncts + [Binary(orders[j].expr, "=", Param(cursor_values[j]))]
-        }
-        let op = if orders[i].direction == "DESC" => "<" else => ">"
-        conjuncts = conjuncts + [Binary(orders[i].expr, op, Param(cursor_values[i]))]
-        let branch = if len(conjuncts) == 1 => conjuncts[0] else => And(conjuncts)
-        branches = branches + [branch]
-    }
-    if len(branches) == 1 => branches[0] else => Or(branches)
+// The rows after `value` in one order term, or `()` when there are none.
+// NULLs have a place of their own, which SQL's < and > pass over: first in
+// SQLite's ascending order and last in PostgreSQL's, unless the term says.
+fn after_value(term, value, dialect: Dialect) -> Expr | () = {
+    let is_descending = term.direction == "DESC"
+    let nulls_last = if term.nulls != () => term.nulls == "LAST" else => (dialect == "postgres") != is_descending
+    if value == () => return if nulls_last => () else => IsNotNull(term.expr)
+    let beyond = Binary(term.expr, if is_descending => "<" else => ">", Param(value))
+    if nulls_last => Or([beyond, IsNull(term.expr)]) else => beyond
 }
 
-fn extract_cursor_from_row(schema, orders, row) -> [Any] = {
-    let row_map = if typeof(row) == "Map" => row else => (schema.encode)(row)
-    let mut out = []
-    for o in orders {
-        let cname = order_col_name(o.expr)
-        if cname != () => {
-            out = out + [map_get(row_map, cname)]
+fn keyset_condition(orders, cursor_values: [Any], dialect: Dialect) -> Expr = {
+    let mut branches = []
+    for i in range(0, len(orders)) {
+        let after = after_value(orders[i], cursor_values[i], dialect)
+        if after != () => {
+            let same = map(range(0, i), (j) => if cursor_values[j] == () => IsNull(orders[j].expr)
+                else => Binary(orders[j].expr, "=", Param(cursor_values[j])))
+            branches = branches + [And(same + [after])]
         }
     }
-    out
+    Or(branches)
+}
+
+fn extract_cursor_from_row(schema, orders, row) -> Result<[Any], OrmError> = {
+    let values = if typeof(row) == "Map" => row else => (schema.encode)(row)
+    let mut out = []
+    for term in orders {
+        let name = order_col_name(term.expr)
+        if !map_has_key(values, name) => return Err(SqlError("", `cursor pagination needs '${name}' in the select: the pages are ordered by it`))
+        out = out + [map_get(values, name)]
+    }
+    Ok(out)
 }
 
 // A cursor holds the last row's value for each order term, so every term
@@ -82,15 +91,14 @@ share fn paginate_cursor(repo: Repo, query: Query, opts = {}) -> Result<CursorPa
     let ordered = ensure_order(query)
     check_cursor(ordered, after_vals)?
     let with_cursor = if after_vals != () && len(after_vals) > 0 => {
-        let cond = keyset_condition(ordered.orders, after_vals)
-        if cond == () => ordered else => (ordered |> where(cond))
+        ordered |> where(keyset_condition(ordered.orders, after_vals, repo.dialect))
     } else => ordered
     let fetch_q = with_cursor |> limit(page_size + 1)
     let rows = all_loaded(repo, fetch_q)?
     let has_more = len(rows) > page_size
     let items = if has_more => rows[0..page_size] else => rows
     let next_cursor = if has_more && len(items) > 0 =>
-        extract_cursor_from_row(query.schema, ordered.orders, items[len(items) - 1])
+        extract_cursor_from_row(query.schema, ordered.orders, items[len(items) - 1])?
     else => ()
     Ok({ items, next_cursor, has_more })
 }
@@ -100,7 +108,7 @@ share fn paginate_offset(repo: Repo, query: Query, opts = {}) -> Result<OffsetPa
     let page_size = max(1, opts.page_size ?? 25)
     let total = count(repo, query)?
     let total_pages = if total == 0 => 0 else => (total + page_size - 1) / page_size
-    let paged_q = query |> limit(page_size) |> offset((page_num - 1) * page_size)
+    let paged_q = ensure_order(query) |> limit(page_size) |> offset((page_num - 1) * page_size)
     let items = all_loaded(repo, paged_q)?
     Ok({ items, total, page: page_num, page_size, total_pages })
 }
@@ -120,6 +128,7 @@ fn rows_to_maps(col_names: [String], raw_rows: [[Any]]) -> [Map] =
 
 share fn each_batch(repo: Repo, query: Query, batch_size: Int, handler, opts = {}) -> Result<Int, OrmError> = {
     let size = max(1, batch_size)
+    let started = time.now_ms()
     let cancel_tok = opts.cancel ?? ()
     match repo.dialect {
         "sqlite" => {
@@ -153,7 +162,13 @@ share fn each_batch(repo: Repo, query: Query, batch_size: Int, handler, opts = {
                 if len(raw_rows) == 0 => break
                 let maps = rows_to_maps(col_names, raw_rows)
                 let batch = if len(query.select) > 0 => maps else => match decode_rows(query.schema, maps) {
-                    Ok(d) => d,
+                    Ok(d) => if len(query.preloads) == 0 => d else => match preload_records(repo, query.schema, d, query.preloads) {
+                        Ok(loaded) => loaded,
+                        Err(err) => {
+                            let _ = db.close_cursor(cursor)
+                            return Err(err)
+                        },
+                    },
                     Err(err) => {
                         let _ = db.close_cursor(cursor)
                         return Err(err)
@@ -164,6 +179,7 @@ share fn each_batch(repo: Repo, query: Query, batch_size: Int, handler, opts = {
                 if keep_going == false => break
             }
             let _ = db.close_cursor(cursor)
+            record_event(repo, compiled.sql, compiled.params, time.now_ms() - started, total, "each_batch")
             Ok(total)
         },
         "postgres" => {
@@ -172,7 +188,9 @@ share fn each_batch(repo: Repo, query: Query, batch_size: Int, handler, opts = {
             let ordered = ensure_order(query)
             loop {
                 if cancel_tok != () && cancel.is_set(cancel_tok) => break
-                let page = paginate_cursor(repo, ordered, { after: after_vals, size })?
+                let left = if query.limit == () => size else => min(size, query.limit - total)
+                if left <= 0 => break
+                let page = paginate_cursor(repo, ordered, { after: after_vals, size: left })?
                 if len(page.items) == 0 => break
                 total = total + len(page.items)
                 let keep_going = handler(page.items)
@@ -185,6 +203,7 @@ share fn each_batch(repo: Repo, query: Query, batch_size: Int, handler, opts = {
 }
 
 share fn all_frame(repo: Repo, query: Query) -> Result<Any, OrmError> = {
+    let started = time.now_ms()
     let compiled = to_sql(query, repo.dialect)
     match repo.dialect {
         "sqlite" => {
@@ -192,8 +211,12 @@ share fn all_frame(repo: Repo, query: Query) -> Result<Any, OrmError> = {
                 db.query_frame(repo.conn, compiled.sql, compiled.params, #{ "timeout_ms": repo.timeout_ms })
             else =>
                 db.query_frame(repo.conn, compiled.sql, compiled.params)
+            let elapsed = time.now_ms() - started
             match res {
-                Ok(frame) => Ok(frame),
+                Ok(frame) => {
+                    record_event(repo, compiled.sql, compiled.params, elapsed, len(frame), "all_frame")
+                    Ok(frame)
+                },
                 Err(msg) => Err(classify_db_error("sqlite", msg)),
             }
         },

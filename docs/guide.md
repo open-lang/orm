@@ -22,7 +22,7 @@ use orm {
     eq, gt, ilike, in_list, and_, or_, asc, desc, count_all, as_alias, raw_expr,
     all, one, find, count, raw_query, to_sql,
     new_changeset, change, cast, validate_required, validate_length, validate_format, unique_constraint,
-    insert, update, upsert, delete, hard_delete, restore, insert_all, update_all, delete_all, transaction,
+    insert, update, upsert, delete, hard_delete, restore, insert_all, upsert_all, update_all, delete_all, transaction,
     paginate_cursor, paginate_offset, each_batch, all_frame,
     diff_schemas, has_destructive_ops, plan_to_step, migrate, check_drift,
     format_error, ValidationFailed, StaleRecord,
@@ -92,12 +92,20 @@ options:
 | `auto_create`, `auto_update` | the time of the insert, and of the last write |
 | `soft_delete` | the time of the delete; `delete` sets it, and queries leave those rows out |
 
-A column with none of `pk`, `not_null`, `default`, `auto_create` and
-`auto_update` can be `()` in the struct.
+A column with none of `pk`, `not_null`, `auto_create` and `auto_update` can
+be `()` in the struct. A `default` alone does not change that: the database
+still takes a NULL there.
+
+Give `pk` to more than one column and they are the key together. `find`,
+`delete` and `hard_delete` then take a record with those columns, such as
+`find(repo, READINGS, { id: "a1", kind: "article" })`.
+
+A `col_json` column keeps any value JSON can hold. A String goes in as a JSON
+string, so pass the value itself and not JSON text.
 
 `define_table` takes the same record when the program runs. Its rows are maps,
-and `olang check` does not know its columns. A misspelled `USERS.c.emial` is
-`()` there, and a condition on it matches nothing.
+and `olang check` does not know its columns. A condition or an order on a
+misspelled `USERS.c.emial` stops the program with an error when it runs.
 
 A program packaged with `olang build --app` has to use `define_table`. olang
 1.1.3 does not find imported macros in the binary.
@@ -144,6 +152,10 @@ println(to_sql(newest, "postgres").sql)
 ```
 
 Several `where` steps are joined with AND. `and_` and `or_` take lists.
+`or_where` puts OR between everything before it and its own condition.
+`eq(column, ())` is `IS NULL` and `neq(column, ())` is `IS NOT NULL`. The
+other comparisons raise an error on `()`.
+
 `one` answers `()` when nothing matches and an error when more than one row
 does. `find` takes a primary key and answers `NotFound` when there is no such
 row.
@@ -236,8 +248,9 @@ println(unwrap(upsert(repo, again, { conflict: ["email"] })).id)    // 1
 row when it does not. `restore` undoes the first, `hard_delete` always deletes,
 and `with_deleted` and `only_deleted` put deleted rows back in a query.
 
-`insert_all`, `update_all` and `delete_all` work on many rows with no
-changeset, so nothing is validated.
+`insert_all`, `upsert_all`, `update_all` and `delete_all` work on many rows
+with no changeset. Only the column names and types are checked, as they are
+in every write: a wrong one is a `ValidationFailed`, and nothing is written.
 
 ```olang
 unwrap(insert_all(repo, POSTS, [
@@ -246,6 +259,14 @@ unwrap(insert_all(repo, POSTS, [
 ]))
 unwrap(update_all(repo, from(POSTS) |> where(eq(POSTS.c.title, "A draft")), #{ "views": 0 }))
 ```
+
+`upsert_all` takes the options of `upsert`. When two of its rows have the same
+key, the last one is written.
+
+`update_all` and `delete_all` take a query with conditions only. With a
+`limit`, an `offset`, a join or a group they answer an error, since the
+statement would reach rows the query leaves out. `delete_all` removes the rows
+for good, also from a table with a `soft_delete` column.
 
 ## Transactions
 
@@ -260,8 +281,9 @@ let moved = transaction(repo, (tx) => {
 println(moved)    // Ok(1)
 ```
 
-`with_retry` runs a transaction again, three times unless told otherwise, when
-PostgreSQL answers a serialization failure.
+`with_retry` runs a transaction again, three times unless told otherwise,
+after a `SerializationFailure`. That is a serialization failure or a deadlock
+on PostgreSQL, and a locked database on SQLite.
 
 ## Relations
 
@@ -286,8 +308,9 @@ limit for each parent.
 ## Pages, batches and frames
 
 `paginate_cursor` continues after the last row of the page before, so a row
-added meanwhile does not shift the pages. Order by columns that are never null
-and end with a unique one.
+added meanwhile does not shift the pages. The primary key is added to the
+order when it is not in it, so rows that tie are not skipped. With `select`,
+the ordered columns and the key have to be among the selected ones.
 
 ```olang
 let ordered = from(POSTS) |> order_by([desc(POSTS.c.views), desc(POSTS.c.id)])
@@ -339,9 +362,12 @@ one. Dropping the old table with foreign keys on would delete the rows that
 refer to it. `migrate` turns them off for the steps and on again after, and
 answers a `ForeignKeyViolation` if the steps left rows that refer to nothing.
 Run these statements with `migrate`: `db.migrate` alone does not do this.
+The copy does not take the table's triggers along, so create those again in
+the same step.
 
 `check_drift` compares the database with the schemas and lists the tables,
-columns, types and indexes that differ.
+columns, types, nullability and indexes that differ. On SQLite it also compares
+the primary key, the unique columns and the columns of each index.
 
 ## Errors
 

@@ -1,5 +1,6 @@
 //! Immutable changesets, casting, validation, and constraint-to-error mapping.
 
+use lib.schema { row_map }
 use lib.error { OrmError, ValidationFailed, UniqueViolation, ForeignKeyViolation, CheckViolation }
 
 share type ChangesetAction = "insert" | "update"
@@ -25,8 +26,7 @@ share type Changeset = {
 fn as_map(value) -> Map = {
     let ty = typeof(value)
     if ty == "Map" => value
-    else if ty == "Object" => fold(map_keys(value), #{}, (acc, k) => map_set(acc, k, map_get(value, k)))
-    else => #{}
+    else => fold(map_keys(value), #{}, (acc, k) => map_set(acc, k, map_get(value, k)))
 }
 
 share fn new_changeset(schema, params = #{}) -> Changeset = {
@@ -41,7 +41,7 @@ share fn new_changeset(schema, params = #{}) -> Changeset = {
 }
 
 share fn change(existing, schema, params = #{}) -> Changeset = {
-    let base_map = (schema.encode)(existing)
+    let base_map = row_map(schema, existing)
     let param_map = as_map(params)
     let mut dirty = #{}
     for key in map_keys(param_map) {
@@ -74,7 +74,7 @@ fn values_equal(left, right) -> Bool = {
 }
 
 share fn cast(cs: Changeset, allowed: [String]) -> Changeset = {
-    let base_map = if cs.original == () => #{} else => (cs.schema.encode)(cs.original)
+    let base_map = if cs.original == () => #{} else => row_map(cs.schema, cs.original)
     let mut next_changes = cs.changes
     for field in allowed {
         if map_has_key(cs.params, field) && contains(cs.schema.column_names, field) => {
@@ -107,7 +107,7 @@ share fn get_change(cs: Changeset, field: String) =
 share fn get_field(cs: Changeset, field: String) = {
     if map_has_key(cs.changes, field) => return map_get(cs.changes, field)
     if cs.original != () => {
-        let base_map = (cs.schema.encode)(cs.original)
+        let base_map = row_map(cs.schema, cs.original)
         if map_has_key(base_map, field) => return map_get(base_map, field)
     }
     let col_spec = map_get(cs.schema.columns, field)

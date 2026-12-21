@@ -14,7 +14,7 @@ share use lib.schema {
     Dialect, ColumnKind, ReferenceSpec, ColumnSpec, ColumnRef, IndexSpec, RelationSpec,
     col_int, col_float, col_text, col_bool, col_bytes, col_json, col_timestamp, col_date, col_uuid,
     has_many, belongs_to, has_one, many_to_many,
-    col_ref, is_col_nullable, define_table, table_alias, column_spec_of, decode_column_value,
+    col_ref, is_col_nullable, pk_columns, define_table, table_alias, column_spec_of, decode_column_value,
 }
 share use lib.expr {
     Expr, OrderTerm, col_expr, param, raw_expr,
@@ -73,5 +73,5 @@ share use lib.changeset {
 }
 share use lib.write {
     insert, update, upsert, delete, hard_delete, restore,
-    insert_all, update_all, delete_all, transaction, with_retry,
+    insert_all, upsert_all, update_all, delete_all, transaction, with_retry,
 }

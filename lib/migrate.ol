@@ -1,7 +1,7 @@
 //! DDL generation, schema diffing, SQLite table rebuilds, and migration runner.
 
 use lib.error { OrmError, ForeignKeyViolation, SqlError, classify_db_error }
-use lib.schema { Dialect, ColumnSpec }
+use lib.schema { Dialect, ColumnSpec, pk_columns }
 use lib.dialect { quote_ident }
 use lib.adapter { Repo, sqlite_repo, exec_raw, query_raw_maps }
 
@@ -48,6 +48,11 @@ share fn sql_type_for(kind: String, dialect: Dialect, is_pk_auto: Bool) -> Strin
 
 fn sql_default_literal(value, col_kind: String, dialect: Dialect) -> String = {
     if value == () => return "NULL"
+    if col_kind == "json" => return "'" + str.replace(unwrap(json.stringify(value)), "'", "''") + "'"
+    if typeof(value) == "Bytes" => return match dialect {
+        "sqlite" => `X'${bytes.to_hex(value)}'`,
+        "postgres" => `'\\x${bytes.to_hex(value)}'`,
+    }
     let ty = typeof(value)
     if ty == "Bool" => {
         match dialect {
@@ -56,7 +61,6 @@ fn sql_default_literal(value, col_kind: String, dialect: Dialect) -> String = {
         }
     } else if ty == "Int" || ty == "Float" => to_string(value)
     else if ty == "String" => "'" + str.replace(value, "'", "''") + "'"
-    else if col_kind == "json" => "'" + str.replace(unwrap(json.stringify(value)), "'", "''") + "'"
     else => "'" + str.replace(to_string(value), "'", "''") + "'"
 }
 
@@ -65,7 +69,10 @@ fn references_sql(target) -> String = {
     if target.on_delete == () => base else => `${base} ON DELETE ${target.on_delete}`
 }
 
-fn column_ddl(col_name: String, spec: ColumnSpec, dialect: Dialect) -> String = {
+// A key of several columns is a clause of the table's, and its columns are
+// NOT NULL here.
+fn column_ddl(col_name: String, declared: ColumnSpec, dialect: Dialect, shares_key: Bool = false) -> String = {
+    let spec = if shares_key && declared.pk => { ...declared, pk: false, not_null: true } else => declared
     let is_pk_auto = spec.pk && spec.auto
     let ty_sql = sql_type_for(spec.kind, dialect, is_pk_auto)
     let mut parts = [quote_ident(col_name), ty_sql]
@@ -93,10 +100,16 @@ fn column_ddl(col_name: String, spec: ColumnSpec, dialect: Dialect) -> String = 
     join(parts, " ")
 }
 
-share fn create_table_sql(schema, dialect: Dialect) -> String = {
-    let cols = map(schema.column_names, (name) => column_ddl(name, map_get(schema.columns, name), dialect))
-    `CREATE TABLE IF NOT EXISTS ${quote_ident(schema.table)} (${join(cols, ", ")})`
+fn table_body_sql(schema, dialect: Dialect) -> String = {
+    let keys = pk_columns(schema)
+    let shares_key = len(keys) > 1
+    let cols = map(schema.column_names, (name) => column_ddl(name, map_get(schema.columns, name), dialect, shares_key))
+    let key_clause = if shares_key => [`PRIMARY KEY (${join(map(keys, quote_ident), ", ")})`] else => []
+    join(cols + key_clause, ", ")
 }
+
+share fn create_table_sql(schema, dialect: Dialect) -> String =
+    `CREATE TABLE IF NOT EXISTS ${quote_ident(schema.table)} (${table_body_sql(schema, dialect)})`
 
 fn index_name_for(schema, idx) -> String =
     idx.name ?? `idx_${schema.table}_${join(idx.cols, "_")}`
@@ -160,6 +173,7 @@ fn columns_differ(old_spec: ColumnSpec, new_spec: ColumnSpec, dialect: Dialect) 
     let old_ty = sql_type_for(old_spec.kind, dialect, old_spec.pk && old_spec.auto)
     let new_ty = sql_type_for(new_spec.kind, dialect, new_spec.pk && new_spec.auto)
     old_ty != new_ty
+        || old_spec.pk != new_spec.pk
         || old_spec.not_null != new_spec.not_null
         || old_spec.unique != new_spec.unique
         || old_spec.has_default != new_spec.has_default
@@ -186,6 +200,10 @@ fn postgres_alter_statements(table_name: String, col_name: String, old_spec: Col
         out = out + [`${column_sql} SET DEFAULT ${sql_default_literal(new_spec.default, new_spec.kind, "postgres")}`]
     }
     if old_spec.not_null != new_spec.not_null => {
+        if new_spec.not_null && new_spec.has_default => {
+            let filled = sql_default_literal(new_spec.default, new_spec.kind, "postgres")
+            out = out + [`UPDATE ${quote_ident(table_name)} SET ${quote_ident(col_name)} = ${filled} WHERE ${quote_ident(col_name)} IS NULL`]
+        }
         out = out + [if new_spec.not_null => `${column_sql} SET NOT NULL` else => `${column_sql} DROP NOT NULL`]
     }
     if old_spec.unique != new_spec.unique => {
@@ -205,13 +223,26 @@ fn postgres_alter_statements(table_name: String, col_name: String, old_spec: Col
     out
 }
 
+// SQLite's ADD COLUMN takes no key, no UNIQUE, no NOT NULL without a
+// default, and no reference with one.
+fn sqlite_can_add(spec: ColumnSpec) -> Bool = {
+    let has_value = spec.has_default && spec.default != ()
+    !spec.pk && !spec.unique && (!spec.not_null || has_value) && (spec.references == () || !has_value)
+}
+
 fn sqlite_rebuild_statements(old_schema, new_schema) -> [String] = {
     let tmp_name = `__new_${new_schema.table}`
-    let new_cols = map(new_schema.column_names, (n) => column_ddl(n, map_get(new_schema.columns, n), "sqlite"))
-    let create_tmp = `CREATE TABLE ${quote_ident(tmp_name)} (${join(new_cols, ", ")})`
+    let create_tmp = `CREATE TABLE ${quote_ident(tmp_name)} (${table_body_sql(new_schema, "sqlite")})`
     let kept = filter(new_schema.column_names, (n) => contains(old_schema.column_names, n))
+    // a column that takes no NULLs from now on gets its default where it had one
+    let copied = (name) => {
+        let spec = map_get(new_schema.columns, name)
+        let had_nulls = !map_get(old_schema.columns, name).not_null
+        if spec.not_null && had_nulls && spec.has_default => `COALESCE(${quote_ident(name)}, ${sql_default_literal(spec.default, spec.kind, "sqlite")})`
+        else => quote_ident(name)
+    }
     let kept_sql = join(map(kept, quote_ident), ", ")
-    let copy_sql = `INSERT INTO ${quote_ident(tmp_name)} (${kept_sql}) SELECT ${kept_sql} FROM ${quote_ident(old_schema.table)}`
+    let copy_sql = `INSERT INTO ${quote_ident(tmp_name)} (${kept_sql}) SELECT ${join(map(kept, copied), ", ")} FROM ${quote_ident(old_schema.table)}`
     let drop_old = `DROP TABLE ${quote_ident(old_schema.table)}`
     let rename_sql = `ALTER TABLE ${quote_ident(tmp_name)} RENAME TO ${quote_ident(new_schema.table)}`
     let idx_sqls = create_indexes_sql(new_schema, "sqlite")
@@ -251,7 +282,8 @@ share fn diff_schemas(old_schemas: [Any], new_schemas: [Any], dialect: Dialect) 
                 destructive = destructive + [`drop column ${tbl_name}.${d_col}`]
             }
 
-            if dialect == "sqlite" && (len(altered) > 0 || len(dropped) > 0) => {
+            let cannot_add = filter(added, (c) => !sqlite_can_add(map_get(new_s.columns, c)))
+            if dialect == "sqlite" && (len(altered) > 0 || len(dropped) > 0 || len(cannot_add) > 0) => {
                 let stmts = sqlite_rebuild_statements(old_s, new_s)
                 ops = ops + [RebuildTable(tbl_name, stmts)]
                 statements = statements + stmts
