@@ -40,8 +40,19 @@ share use lib.adapter {
     QueryRecord, Repo,
     sqlite_repo, postgres_repo, with_schemas,
     recording_repo, recorded_queries, query_count, clear_recorded,
-    all, all_maps, one, one_or_err, find, count, exists,
+    all_maps, find, count, exists,
     raw_query, raw_query_one, raw_execute,
+}
+share use lib.preload {
+    preload_records,
+    all_loaded as all,
+    one_loaded as one,
+    one_or_err_loaded as one_or_err,
+}
+share use lib.stream {
+    CursorPage, OffsetPage,
+    paginate, paginate_cursor, paginate_offset,
+    each_batch, all_frame, insert_frame,
 }
 share use lib.changeset {
     ChangesetAction, ConstraintSpec, Changeset,
