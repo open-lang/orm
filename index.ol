@@ -1,4 +1,4 @@
-//! orm — typed, immutable Data Mapper and query builder for SQLite and PostgreSQL.
+//! orm: typed records, queries, checked writes and migrations for SQLite and PostgreSQL.
 
 use lib.macro
 share use lib.macro { schema, model }

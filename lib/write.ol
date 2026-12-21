@@ -80,10 +80,21 @@ share fn update(repo: Repo, cs: Changeset) -> Result<Any, OrmError> = {
     }
 }
 
+// What a conflict overwrites when `set` is not given: the columns the
+// changeset has, and updated_at. Defaults and created_at are for new rows
+// only. With nothing to overwrite, the conflict columns are set to
+// themselves, so RETURNING still answers the row.
+fn upsert_targets(cs: Changeset, conflict_cols: [String]) -> [String] = {
+    let changed = filter(map_keys(cs.changes), (name) => !contains(conflict_cols, name))
+    let updated_col = cs.schema.updated_at_column ?? ()
+    let targets = if updated_col == () || contains(changed, updated_col) => changed else => changed + [updated_col]
+    if len(targets) == 0 => conflict_cols else => targets
+}
+
 share fn upsert(repo: Repo, cs: Changeset, opts = {}) -> Result<Any, OrmError> = {
     if !cs.valid => return Err(ValidationFailed(cs.errors))
     let conflict_cols = opts.conflict ?? (if cs.schema.pk != () => [cs.schema.pk] else => [])
-    let update_cols = opts.set ?? ()
+    let update_cols = opts.set ?? upsert_targets(cs, conflict_cols)
     let payload = apply_insert_defaults(cs.schema, cs.changes)
     let compiled = compile_upsert(cs.schema, payload, conflict_cols, update_cols, repo.dialect, true)
     match query_raw_one_map(repo, compiled.sql, compiled.params, "upsert") {

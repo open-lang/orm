@@ -195,11 +195,6 @@ share fn one(repo: Repo, query: Query) -> Result<Any, OrmError> = {
     else => Ok(rows[0])
 }
 
-share fn one_or_err(repo: Repo, query: Query) -> Result<Any, OrmError> = {
-    let item = one(repo, query)?
-    if item == () => Err(NotFound(query.table)) else => Ok(item)
-}
-
 share fn find(repo: Repo, schema, id) -> Result<Any, OrmError> = {
     let pk_name = schema.pk ?? ()
     if pk_name == () => return Err(DecodeFailed(schema.table, "table has no primary key"))

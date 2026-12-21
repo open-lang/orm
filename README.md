@@ -1,18 +1,19 @@
 # orm
 
-A typed, immutable Data Mapper and query builder for [olang](https://github.com/open-lang/olang), targeting SQLite (`db`) and PostgreSQL (`pg`) with one API.
-
-## Quick start
+Typed records, queries, checked writes and migrations for
+[olang](https://github.com/open-lang/olang), on SQLite and PostgreSQL. You
+declare a table once. From that you get a struct for its rows, columns that
+`olang check` knows by name, and SQL for either database.
 
 ```olang
 use orm {
-    schema, col_int, col_text, col_bool, col_timestamp, has_many,
-    sqlite_memory, from, where, order_by, preload,
-    eq, asc, all, new_changeset, cast, validate_required, unique_constraint, insert,
+    schema, col_int, col_text, col_bool, col_timestamp,
+    sqlite_memory, from, where, order_by, eq, asc, all,
+    new_changeset, cast, validate_required, unique_constraint, insert,
 }
 
 @schema
-share let USERS = {
+let USERS = {
     table: "users",
     model: "User",
     columns: {
@@ -22,53 +23,61 @@ share let USERS = {
         active: col_bool({ not_null: true, default: true }),
         created_at: col_timestamp({ auto_create: true }),
     },
-    relations: {
-        posts: has_many("posts", { fk: "author_id" }),
-    },
 }
 
 let repo = unwrap(sqlite_memory({ schemas: [USERS] }))
-let cs = new_changeset(USERS, #{ "email": "ada@acme.com", "name": "Ada" })
+
+let ada = new_changeset(USERS, #{ "email": "ada@example.com", "name": "Ada" })
     |> cast(["email", "name"])
     |> validate_required(["email", "name"])
     |> unique_constraint("email", "already taken")
+println(unwrap(insert(repo, ada)).id)
 
-let user = unwrap(insert(repo, cs))
-let active = unwrap(all(repo, from(USERS) |> where(eq(USERS.c.active, true)) |> order_by([asc(USERS.c.id)])))
+let active = from(USERS) |> where(eq(USERS.c.active, true)) |> order_by([asc(USERS.c.name)])
+for user in unwrap(all(repo, active)) { println(user.name) }
 ```
 
-`@schema` expands into:
-- a nominal `struct` (`User`),
-- inline `decode_user` / `encode_user` functions (handling SQLite `0/1` booleans, JSON text, and nullables),
-- a table descriptor with a fixed `USERS.c` column-handle record checked statically by `olang check`.
+## Install
 
-## Modules
+```bash
+otc add open-lang/orm
+```
 
-| Module | Does |
+It needs olang 1.1.3 or newer and has no dependencies.
+
+## What it has
+
+| module | does |
 |---|---|
-| `lib/error.ol` | Closed `OrmError` enum and SQLite/Postgres error classification |
-| `lib/schema.ol` | Column/relation builders, `define_table`, `table_alias`, dynamic codecs |
-| `lib/macro.ol` | `@schema` and `@model` compile-time decorators |
-| `lib/expr.ol` | Expression AST, predicates, aggregates, raw SQL, order terms |
-| `lib/query.ol` | Immutable pipeline query builder |
-| `lib/dialect.ol` | SQLite and Postgres SQL compiler (`?` vs `$n`, `IN` vs `ANY`, `ILIKE`, CTEs) |
-| `lib/adapter.ol` | `Repo` wrappers (`sqlite_repo`, `postgres_repo`, `recording_repo`) and reads |
-| `lib/changeset.ol` | Casting, dirty diffing, validators, and DB constraint mapping |
-| `lib/write.ol` | `insert`, `update`, `upsert`, soft/hard delete, chunked `insert_all`, optimistic locking, nested savepoint transactions, `with_retry` |
-| `lib/preload.ol` | Batched N+1-free preloading (`has_many`, `has_one`, `belongs_to`, `many_to_many`, nested paths) |
-| `lib/stream.ol` | Cursor/offset pagination, `db.cursor` streaming with cancellation, `ods.Frame` bridge |
-| `lib/migrate.ol` | DDL generation, `diff_schemas`, SQLite safe table rebuilds, `migrate`, `sqlite_memory` |
-| `lib/introspect.ol` | Live schema introspection and `check_drift` |
+| `lib/macro.ol` | `@schema` and `@model`, which write the struct and its decoder |
+| `lib/schema.ol` | columns, relations, `define_table` for a table without a struct |
+| `lib/expr.ol`, `lib/query.ol` | conditions and queries, as values |
+| `lib/dialect.ol` | the SQL for each database |
+| `lib/adapter.ol` | repos, reads, raw SQL, and a repo that records its queries for tests |
+| `lib/changeset.ol` | casting, validation, database errors as field errors |
+| `lib/write.ol` | insert, update, upsert, soft delete, optimistic locking, transactions |
+| `lib/preload.ol` | relations loaded in one query each |
+| `lib/stream.ol` | pages, batches, `ods` frames |
+| `lib/migrate.ol` | DDL, the difference between two schemas, the migration runner |
+| `lib/introspect.ol` | what the database has, and where it differs from the schemas |
+
+The [guide](docs/guide.md) goes through each of them, and
+[examples/blog.ol](examples/blog.ol) uses most of them in one file.
+
+## Status
+
+Version 0.1. The API can change before 1.0. The tests run against a real
+SQLite database. For PostgreSQL they check the SQL text only: nothing here has
+run against a live server yet. That is first on the [roadmap](docs/roadmap.md).
 
 ## Development
 
 ```bash
-olang check .
-olang test
-olang examples/blog.ol
 tools/verify.sh
 ```
 
+It checks the types, runs the tests and runs the example.
+
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).

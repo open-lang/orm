@@ -1,6 +1,6 @@
 //! Cursor/offset pagination, streaming cursors with cancellation, and ods.Frame bridge.
 
-use lib.error { OrmError, DecodeFailed, classify_db_error }
+use lib.error { OrmError, DecodeFailed, SqlError, classify_db_error }
 use lib.expr { Expr, Binary, Col, Param, And, Or, eq, asc, gt, lt }
 use lib.query { Query, order_by, where, limit, offset }
 use lib.dialect { to_sql }
@@ -65,10 +65,22 @@ fn extract_cursor_from_row(schema, orders, row) -> [Any] = {
     out
 }
 
+// A cursor holds the last row's value for each order term, so every term
+// has to be a column of the row.
+fn check_cursor(query: Query, after_vals) -> Result<(), OrmError> = {
+    for term in query.orders {
+        if order_col_name(term.expr) == () => return Err(SqlError("", "cursor pagination orders by columns only, not expressions"))
+    }
+    if after_vals != () && len(after_vals) > 0 && len(after_vals) != len(query.orders) =>
+        return Err(SqlError("", `the cursor has ${len(after_vals)} values for ${len(query.orders)} order terms`))
+    Ok(())
+}
+
 share fn paginate_cursor(repo: Repo, query: Query, opts = {}) -> Result<CursorPage, OrmError> = {
     let page_size = opts.size ?? 25
     let after_vals = opts.after ?? query.cursor
     let ordered = ensure_order(query)
+    check_cursor(ordered, after_vals)?
     let with_cursor = if after_vals != () && len(after_vals) > 0 => {
         let cond = keyset_condition(ordered.orders, after_vals)
         if cond == () => ordered else => (ordered |> where(cond))

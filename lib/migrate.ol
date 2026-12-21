@@ -1,9 +1,9 @@
 //! DDL generation, schema diffing, SQLite table rebuilds, and migration runner.
 
-use lib.error { OrmError, classify_db_error }
+use lib.error { OrmError, ForeignKeyViolation, SqlError, classify_db_error }
 use lib.schema { Dialect, ColumnSpec }
 use lib.dialect { quote_ident }
-use lib.adapter { Repo, sqlite_repo, exec_raw }
+use lib.adapter { Repo, sqlite_repo, exec_raw, query_raw_maps }
 
 share type MigrationOp = enum {
     CreateTable(String, String),
@@ -60,6 +60,11 @@ fn sql_default_literal(value, col_kind: String, dialect: Dialect) -> String = {
     else => "'" + str.replace(to_string(value), "'", "''") + "'"
 }
 
+fn references_sql(target) -> String = {
+    let base = `REFERENCES ${quote_ident(target.table)} (${quote_ident(target.column)})`
+    if target.on_delete == () => base else => `${base} ON DELETE ${target.on_delete}`
+}
+
 fn column_ddl(col_name: String, spec: ColumnSpec, dialect: Dialect) -> String = {
     let is_pk_auto = spec.pk && spec.auto
     let ty_sql = sql_type_for(spec.kind, dialect, is_pk_auto)
@@ -83,12 +88,7 @@ fn column_ddl(col_name: String, spec: ColumnSpec, dialect: Dialect) -> String = 
         parts = parts + [`CHECK (${spec.check})`]
     }
     if spec.references != () => {
-        let r = spec.references
-        let mut ref_sql = `REFERENCES ${quote_ident(r.table)} (${quote_ident(r.column)})`
-        if r.on_delete != () => {
-            ref_sql = `${ref_sql} ON DELETE ${r.on_delete}`
-        }
-        parts = parts + [ref_sql]
+        parts = parts + [references_sql(spec.references)]
     }
     join(parts, " ")
 }
@@ -164,6 +164,45 @@ fn columns_differ(old_spec: ColumnSpec, new_spec: ColumnSpec, dialect: Dialect) 
         || old_spec.unique != new_spec.unique
         || old_spec.has_default != new_spec.has_default
         || (old_spec.has_default && new_spec.has_default && old_spec.default != new_spec.default)
+        || old_spec.check != new_spec.check
+        || old_spec.references != new_spec.references
+}
+
+// The ALTER statements that take a Postgres column from one spec to
+// another. Constraint names are the ones Postgres gives a column's inline
+// UNIQUE, CHECK and REFERENCES.
+fn postgres_alter_statements(table_name: String, col_name: String, old_spec: ColumnSpec, new_spec: ColumnSpec) -> [String] = {
+    let table_sql = `ALTER TABLE ${quote_ident(table_name)}`
+    let column_sql = `${table_sql} ALTER COLUMN ${quote_ident(col_name)}`
+    let constraint = (suffix) => quote_ident(`${table_name}_${col_name}_${suffix}`)
+    let mut out: [String] = []
+
+    let default_changed = old_spec.has_default != new_spec.has_default || old_spec.default != new_spec.default
+    if default_changed && old_spec.has_default => { out = out + [`${column_sql} DROP DEFAULT`] }
+    let old_ty = sql_type_for(old_spec.kind, "postgres", false)
+    let new_ty = sql_type_for(new_spec.kind, "postgres", false)
+    if old_ty != new_ty => { out = out + [`${column_sql} TYPE ${new_ty} USING ${quote_ident(col_name)}::${new_ty}`] }
+    if default_changed && new_spec.has_default => {
+        out = out + [`${column_sql} SET DEFAULT ${sql_default_literal(new_spec.default, new_spec.kind, "postgres")}`]
+    }
+    if old_spec.not_null != new_spec.not_null => {
+        out = out + [if new_spec.not_null => `${column_sql} SET NOT NULL` else => `${column_sql} DROP NOT NULL`]
+    }
+    if old_spec.unique != new_spec.unique => {
+        out = out + [if new_spec.unique => `${table_sql} ADD CONSTRAINT ${constraint("key")} UNIQUE (${quote_ident(col_name)})`
+            else => `${table_sql} DROP CONSTRAINT ${constraint("key")}`]
+    }
+    if old_spec.check != new_spec.check => {
+        if old_spec.check != () => { out = out + [`${table_sql} DROP CONSTRAINT ${constraint("check")}`] }
+        if new_spec.check != () => { out = out + [`${table_sql} ADD CONSTRAINT ${constraint("check")} CHECK (${new_spec.check})`] }
+    }
+    if old_spec.references != new_spec.references => {
+        if old_spec.references != () => { out = out + [`${table_sql} DROP CONSTRAINT ${constraint("fkey")}`] }
+        if new_spec.references != () => {
+            out = out + [`${table_sql} ADD CONSTRAINT ${constraint("fkey")} FOREIGN KEY (${quote_ident(col_name)}) ${references_sql(new_spec.references)}`]
+        }
+    }
+    out
 }
 
 fn sqlite_rebuild_statements(old_schema, new_schema) -> [String] = {
@@ -228,26 +267,27 @@ share fn diff_schemas(old_schemas: [Any], new_schemas: [Any], dialect: Dialect) 
                     statements = statements + [ddl]
                 }
                 for m_col in altered {
-                    let new_spec = map_get(new_s.columns, m_col)
-                    let new_ty = sql_type_for(new_spec.kind, dialect, new_spec.pk && new_spec.auto)
-                    let ddl = `ALTER TABLE ${quote_ident(tbl_name)} ALTER COLUMN ${quote_ident(m_col)} TYPE ${new_ty}`
-                    ops = ops + [AlterColumn(tbl_name, m_col, ddl)]
-                    statements = statements + [ddl]
+                    for ddl in postgres_alter_statements(tbl_name, m_col, map_get(old_s.columns, m_col), map_get(new_s.columns, m_col)) {
+                        ops = ops + [AlterColumn(tbl_name, m_col, ddl)]
+                        statements = statements + [ddl]
+                    }
                     destructive = destructive + [`alter column ${tbl_name}.${m_col}`]
                 }
                 let old_idxs = indexes_by_name(old_s)
                 let new_idxs = indexes_by_name(new_s)
-                for iname in map_keys(new_idxs) {
-                    if !map_has_key(old_idxs, iname) => {
-                        let iddl = create_index_sql_for(new_s, map_get(new_idxs, iname))
-                        ops = ops + [CreateIndex(tbl_name, iname, iddl)]
+                let same_index = (iname) => map_has_key(old_idxs, iname) && map_has_key(new_idxs, iname)
+                    && create_index_sql_for(old_s, map_get(old_idxs, iname)) == create_index_sql_for(new_s, map_get(new_idxs, iname))
+                for iname in map_keys(old_idxs) {
+                    if !same_index(iname) => {
+                        let iddl = `DROP INDEX IF EXISTS ${quote_ident(iname)}`
+                        ops = ops + [DropIndex(tbl_name, iname)]
                         statements = statements + [iddl]
                     }
                 }
-                for iname in map_keys(old_idxs) {
-                    if !map_has_key(new_idxs, iname) => {
-                        let iddl = `DROP INDEX IF EXISTS ${quote_ident(iname)}`
-                        ops = ops + [DropIndex(tbl_name, iname)]
+                for iname in map_keys(new_idxs) {
+                    if !same_index(iname) => {
+                        let iddl = create_index_sql_for(new_s, map_get(new_idxs, iname))
+                        ops = ops + [CreateIndex(tbl_name, iname, iddl)]
                         statements = statements + [iddl]
                     }
                 }
@@ -273,7 +313,7 @@ share fn has_destructive_ops(plan: MigrationPlan) -> Bool =
 share fn plan_to_step(plan: MigrationPlan) -> [String] =
     plan.statements
 
-share fn migrate(repo: Repo, steps: [[String]]) -> Result<Int, OrmError> = {
+fn run_steps(repo: Repo, steps: [[String]]) -> Result<Int, OrmError> = {
     let res = match repo.dialect {
         "sqlite" => db.migrate(repo.conn, steps),
         "postgres" => pg.migrate(repo.conn, steps),
@@ -282,4 +322,31 @@ share fn migrate(repo: Repo, steps: [[String]]) -> Result<Int, OrmError> = {
         Ok(version) => Ok(version),
         Err(msg) => Err(classify_db_error(repo.dialect, msg)),
     }
+}
+
+fn broken_references(repo: Repo) -> Result<Int, OrmError> =
+    Ok(len(query_raw_maps(repo, "PRAGMA foreign_key_check", [], "pragma")?))
+
+/// Run the steps the database has not had yet; `Ok(version)`.
+///
+/// On SQLite foreign keys are off while the steps run. A rebuild drops the
+/// old table, and with foreign keys on that deletes the rows that refer to
+/// it (ON DELETE CASCADE) or fails. The pragma does nothing inside a
+/// transaction, so `migrate` refuses to run in one. If the steps leave
+/// references with no row behind them, the answer is a
+/// `ForeignKeyViolation`; the steps are committed by then.
+share fn migrate(repo: Repo, steps: [[String]]) -> Result<Int, OrmError> = {
+    if repo.is_tx => return Err(SqlError("", "migrate cannot run inside a transaction"))
+    if repo.dialect != "sqlite" => return run_steps(repo, steps)
+    let setting = query_raw_maps(repo, "PRAGMA foreign_keys", [], "pragma")?
+    if len(setting) == 0 || setting[0].foreign_keys == 0 => return run_steps(repo, steps)
+
+    let broken_before = broken_references(repo)?
+    exec_raw(repo, "PRAGMA foreign_keys = OFF", [], "pragma")?
+    let outcome = run_steps(repo, steps)
+    exec_raw(repo, "PRAGMA foreign_keys = ON", [], "pragma")?
+    let version = outcome?
+    let broken = broken_references(repo)? - broken_before
+    if broken > 0 => Err(ForeignKeyViolation("foreign_key", `after migrating to version ${version}, ${broken} rows refer to rows that are gone`))
+    else => Ok(version)
 }

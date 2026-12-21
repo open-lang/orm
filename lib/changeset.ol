@@ -225,6 +225,9 @@ share fn check_constraint(cs: Changeset, field: String, name: String, message: S
 
 fn constraint_matches(spec: ConstraintSpec, kind: String, target: String, table_name: String) -> Bool = {
     if spec.kind != kind => return false
+    // SQLite names the columns: "users.email" or "users.org_id, users.slug".
+    if kind == "unique" && str.contains(target, ".") =>
+        return contains(map(str.split(target, ","), str.trim), `${table_name}.${spec.field}`)
     let qualified = `${table_name}.${spec.field}`
     let lower_target = str.to_lower(target)
     str.contains(lower_target, str.to_lower(qualified))

@@ -222,8 +222,7 @@ fn compile_select(query: Query, state: CompilerState) -> (String, CompilerState)
             join(cols, ", ")
         }
     let distinct_kw = if query.distinct => "DISTINCT " else => ""
-    let from_sql = if query.alias == () => quote_ident(query.table)
-        else => `${quote_ident(query.table)} AS ${quote_ident(query.alias)}`
+    let from_sql = table_with_alias(query)
 
     let mut sql = `${with_prefix}SELECT ${distinct_kw}${select_sql} FROM ${from_sql}`
 
@@ -280,6 +279,9 @@ fn compile_select(query: Query, state: CompilerState) -> (String, CompilerState)
         let (l_ph, s1) = push_param(cur, query.limit)
         sql = `${sql} LIMIT ${l_ph}`
         cur = s1
+    } else if query.offset != () && cur.dialect == "sqlite" => {
+        // SQLite has no OFFSET without a LIMIT; -1 is no limit.
+        sql = `${sql} LIMIT -1`
     }
 
     if query.offset != () => {
@@ -294,6 +296,10 @@ fn compile_select(query: Query, state: CompilerState) -> (String, CompilerState)
 
     (sql, cur)
 }
+
+fn table_with_alias(query: Query) -> String =
+    if query.alias == () => quote_ident(query.table)
+    else => `${quote_ident(query.table)} AS ${quote_ident(query.alias)}`
 
 share fn to_sql(query: Query, dialect: Dialect) -> CompiledSql = {
     let (sql, final_state) = compile_select(query, { dialect, params: [] })
@@ -413,7 +419,7 @@ share fn compile_update_all(query: Query, updates: Map, dialect: Dialect) -> Com
         cur = s1
     }
     let wheres = effective_wheres(query)
-    let mut sql = `UPDATE ${quote_ident(query.table)} SET ${join(sets, ", ")}`
+    let mut sql = `UPDATE ${table_with_alias(query)} SET ${join(sets, ", ")}`
     if len(wheres) > 0 => {
         let mut w_parts = []
         for w in wheres {
@@ -429,7 +435,7 @@ share fn compile_update_all(query: Query, updates: Map, dialect: Dialect) -> Com
 share fn compile_delete_all(query: Query, dialect: Dialect) -> CompiledSql = {
     let mut cur: CompilerState = { dialect, params: [] }
     let wheres = effective_wheres(query)
-    let mut sql = `DELETE FROM ${quote_ident(query.table)}`
+    let mut sql = `DELETE FROM ${table_with_alias(query)}`
     if len(wheres) > 0 => {
         let mut w_parts = []
         for w in wheres {
@@ -441,6 +447,3 @@ share fn compile_delete_all(query: Query, dialect: Dialect) -> CompiledSql = {
     }
     { sql, params: cur.params }
 }
-
-share fn encode_value_for_dialect(dialect: Dialect, col_kind: String, value) =
-    normalize_param_value(dialect, col_kind, value)

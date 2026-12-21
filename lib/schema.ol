@@ -197,9 +197,6 @@ share fn table_alias(schema, alias_name: String) = {
 share fn column_spec_of(schema, column_name: String) =
     map_get(schema.columns, column_name)
 
-share fn schema_qualifier(schema) -> String =
-    schema.alias ?? schema.table
-
 fn decode_dynamic_row(table_name: String, col_map, names: [String], row: Map) -> Result<Map, String> = {
     let mut out = #{}
     for name in names {

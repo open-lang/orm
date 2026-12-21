@@ -103,6 +103,13 @@ fn live_col_map(cols: [Map]) -> Map = {
     out
 }
 
+// information_schema's name for a type sql_type_for writes.
+fn information_schema_type(declared: String) -> String = match declared {
+    "BIGSERIAL" => "BIGINT",
+    "TIMESTAMPTZ" => "TIMESTAMP WITH TIME ZONE",
+    _ => declared,
+}
+
 share fn check_drift(repo: Repo, schemas: [Any]) -> Result<[Map], OrmError> = {
     let live_list = introspect(repo)?
     let live_tables = live_table_map(live_list)
@@ -124,12 +131,7 @@ share fn check_drift(repo: Repo, schemas: [Any]) -> Result<[Map], OrmError> = {
                     let spec = map_get(s.columns, cname)
                     let expected = sql_type_for(spec.kind, repo.dialect, spec.pk && spec.auto)
                     let actual = live_c.type ?? ""
-                    let is_pg_serial = match repo.dialect {
-                        "postgres" => expected == "BIGSERIAL" && actual == "BIGINT",
-                        "sqlite" => false,
-                    }
-                    let types_match = expected == actual || is_pg_serial
-                    if !types_match => {
+                    if information_schema_type(expected) != actual => {
                         findings = findings + [#{ "kind": "type_mismatch", "table": s.table, "column": cname, "detail": `${s.table}.${cname}: expected ${expected}, got ${actual}` }]
                     }
                     let expected_nn = spec.not_null

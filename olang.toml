@@ -3,8 +3,7 @@ name = "orm"
 version = "0.1.0"
 authors = []
 license = "MIT"
-
-[dependencies]
+olang = "1.1"
 
 [check]
 promote = ["exhaustiveness", "shape", "shadow"]
