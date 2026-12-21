@@ -3,7 +3,13 @@
 use lib.macro
 share use lib.macro { schema, model }
 
-share use lib.error { OrmError, format_error, classify_db_error }
+share use lib.error {
+    OrmError,
+    NotFound, MultipleRows, ValidationFailed, UniqueViolation, ForeignKeyViolation,
+    NotNullViolation, CheckViolation, StaleRecord, SerializationFailure,
+    DecodeFailed, Timeout, SqlError,
+    format_error, classify_db_error,
+}
 share use lib.schema {
     Dialect, ColumnKind, ReferenceSpec, ColumnSpec, ColumnRef, IndexSpec, RelationSpec,
     col_int, col_float, col_text, col_bool, col_bytes, col_json, col_timestamp, col_date, col_uuid,
@@ -36,4 +42,16 @@ share use lib.adapter {
     recording_repo, recorded_queries, query_count, clear_recorded,
     all, all_maps, one, one_or_err, find, count, exists,
     raw_query, raw_query_one, raw_execute,
+}
+share use lib.changeset {
+    ChangesetAction, ConstraintSpec, Changeset,
+    new_changeset, change, cast, put_change, delete_change, get_change, get_field,
+    add_error, is_valid, changeset_errors,
+    validate_required, validate_length, validate_number, validate_format,
+    validate_inclusion, validate_exclusion, validate_custom,
+    unique_constraint, foreign_key_constraint, check_constraint, apply_db_error,
+}
+share use lib.write {
+    insert, update, upsert, delete, hard_delete, restore,
+    insert_all, update_all, delete_all, transaction, with_retry,
 }
