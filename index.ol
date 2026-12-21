@@ -54,6 +54,15 @@ share use lib.stream {
     paginate, paginate_cursor, paginate_offset,
     each_batch, all_frame, insert_frame,
 }
+share use lib.migrate {
+    MigrationOp, MigrationPlan,
+    CreateTable, DropTable, AddColumn, DropColumn, AlterColumn, RebuildTable, CreateIndex, DropIndex,
+    sql_type_for, create_table_sql, create_indexes_sql, create_all, sqlite_memory,
+    diff_schemas, has_destructive_ops, plan_to_step, migrate,
+}
+share use lib.introspect {
+    introspect, check_drift,
+}
 share use lib.changeset {
     ChangesetAction, ConstraintSpec, Changeset,
     new_changeset, change, cast, put_change, delete_change, get_change, get_field,
