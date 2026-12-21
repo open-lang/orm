@@ -96,7 +96,11 @@ A column with none of `pk`, `not_null`, `default`, `auto_create` and
 `auto_update` can be `()` in the struct.
 
 `define_table` takes the same record when the program runs. Its rows are maps,
-and `olang check` does not know its columns.
+and `olang check` does not know its columns. A misspelled `USERS.c.emial` is
+`()` there, and a condition on it matches nothing.
+
+A program packaged with `olang build --app` has to use `define_table`. olang
+1.1.3 does not find imported macros in the binary.
 
 `@model` goes on a struct you wrote yourself and adds only `decode_…` and
 `encode_…`, for rows that come from raw SQL.

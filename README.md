@@ -70,6 +70,10 @@ Version 0.1. The API can change before 1.0. The tests run against a real
 SQLite database. For PostgreSQL they check the SQL text only: nothing here has
 run against a live server yet. That is first on the [roadmap](docs/roadmap.md).
 
+`@schema` does not work yet in a program packaged with `olang build --app`:
+olang 1.1.3 does not find imported macros in the binary, and the program stops
+when it starts. Use `define_table` for the tables of such a program.
+
 ## Development
 
 ```bash
