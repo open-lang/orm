@@ -60,7 +60,7 @@ share fn make_column_spec(kind: ColumnKind, opts = {}) -> ColumnSpec = {
         on_delete: ref_val.on_delete ?? (),
     }
     {
-        kind,
+        kind: kind,
         pk: opts.pk ?? false,
         auto: opts.auto ?? false,
         not_null: opts.not_null ?? (opts.pk ?? false),
@@ -88,7 +88,7 @@ share fn col_uuid(opts = {}) -> ColumnSpec = make_column_spec("uuid", opts)
 
 share fn has_many(target: String, opts = {}) -> RelationSpec = {
     kind: "has_many",
-    target,
+    target: target,
     fk: opts.fk ?? (),
     owner_key: opts.owner_key ?? (),
     target_key: opts.target_key ?? (),
@@ -98,7 +98,7 @@ share fn has_many(target: String, opts = {}) -> RelationSpec = {
 
 share fn belongs_to(target: String, opts = {}) -> RelationSpec = {
     kind: "belongs_to",
-    target,
+    target: target,
     fk: opts.fk ?? (),
     owner_key: opts.owner_key ?? (),
     target_key: opts.target_key ?? (),
@@ -108,7 +108,7 @@ share fn belongs_to(target: String, opts = {}) -> RelationSpec = {
 
 share fn has_one(target: String, opts = {}) -> RelationSpec = {
     kind: "has_one",
-    target,
+    target: target,
     fk: opts.fk ?? (),
     owner_key: opts.owner_key ?? (),
     target_key: opts.target_key ?? (),
@@ -118,7 +118,7 @@ share fn has_one(target: String, opts = {}) -> RelationSpec = {
 
 share fn many_to_many(target: String, opts = {}) -> RelationSpec = {
     kind: "many_to_many",
-    target,
+    target: target,
     fk: opts.fk ?? (),
     owner_key: opts.owner_key ?? (),
     target_key: opts.target_key ?? (),
@@ -199,7 +199,7 @@ share fn define_table(spec) = {
     }
     let plan = map(names, (name) => {
         let cs = map_get(col_map, name)
-        { name, kind: cs.kind, required: !is_col_nullable(cs), plain: plain_type(cs.kind) }
+        { name: name, kind: cs.kind, required: !is_col_nullable(cs), plain: plain_type(cs.kind) }
     })
     let decoder = (row: Map) -> Result<Map, String> => decode_dynamic_row(table_name, plan, row)
     let encoder = (rec) -> Map => encode_dynamic_row(names, rec)
@@ -231,7 +231,7 @@ share fn table_alias(schema, alias_name: String) = {
         refs = map_set(refs, name, {
             kind: "col",
             table: schema.table,
-            name,
+            name: name,
             col_type: cs.kind,
             alias: alias_name,
         })

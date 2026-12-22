@@ -43,7 +43,8 @@ for user in unwrap(all(repo, active)) { println(user.name) }
 otc add open-lang/orm
 ```
 
-It needs olang 1.1.3 or newer and has no dependencies.
+It needs olang 1.1.3 or newer and has no dependencies. PostgreSQL also needs
+olang's `pg` module, which 1.1.3 does not have: until a release has it, use SQLite.
 
 ## What it has
 

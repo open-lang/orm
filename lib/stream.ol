@@ -30,7 +30,7 @@ fn ensure_order(query: Query) -> Query = {
     let ordered = map(query.orders, (term) => order_col_name(term.expr))
     let missing = filter(pk_columns(query.schema), (name) => !contains(ordered, name))
     query |> order_by(map(missing, (name) => asc({
-        kind: "col", table: query.table, name, col_type: map_get(query.schema.columns, name).kind, alias: query.alias,
+        kind: "col", table: query.table, name: name, col_type: map_get(query.schema.columns, name).kind, alias: query.alias,
     })))
 }
 
@@ -96,11 +96,11 @@ share fn paginate_cursor(repo: Repo, query: Query, opts = {}) -> Result<CursorPa
     let fetch_q = with_cursor |> limit(page_size + 1)
     let rows = all_loaded(repo, fetch_q)?
     let has_more = len(rows) > page_size
-    let items = if has_more => rows[0..page_size] else => rows
+    let items = if has_more => col.slice(rows, 0, page_size) else => rows
     let next_cursor = if has_more && len(items) > 0 =>
         extract_cursor_from_row(query.schema, ordered.orders, items[len(items) - 1])?
     else => ()
-    Ok({ items, next_cursor, has_more })
+    Ok({ items: items, next_cursor: next_cursor, has_more: has_more })
 }
 
 share fn paginate_offset(repo: Repo, query: Query, opts = {}) -> Result<OffsetPage, OrmError> = {
@@ -110,7 +110,7 @@ share fn paginate_offset(repo: Repo, query: Query, opts = {}) -> Result<OffsetPa
     let total_pages = if total == 0 => 0 else => (total + page_size - 1) / page_size
     let paged_q = ensure_order(query) |> limit(page_size) |> offset((page_num - 1) * page_size)
     let items = all_loaded(repo, paged_q)?
-    Ok({ items, total, page: page_num, page_size, total_pages })
+    Ok({ items: items, total: total, page: page_num, page_size: page_size, total_pages: total_pages })
 }
 
 share fn paginate(repo: Repo, query: Query, opts = {}) =

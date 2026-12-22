@@ -40,7 +40,7 @@ fn group_by_path(preloads: [PreloadSpec]) -> Map = {
         if len(parts) == 1 => {
             grouped = map_set(grouped, head_name, { ...existing, scope: spec.scope })
         } else => {
-            let tail = join(parts[1..len(parts)], ".")
+            let tail = join(col.slice(parts, 1, len(parts)), ".")
             grouped = map_set(grouped, head_name, {
                 ...existing,
                 nested: existing.nested + [{ path: tail, scope: spec.scope }],

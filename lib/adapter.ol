@@ -36,7 +36,7 @@ fn schema_map_from_list(schemas: [Any]) -> Map = {
 
 share fn sqlite_repo(conn, opts = {}) -> Repo = {
     dialect: "sqlite",
-    conn,
+    conn: conn,
     is_tx: false,
     tx_depth: 0,
     schemas: schema_map_from_list(opts.schemas ?? []),
@@ -79,7 +79,7 @@ share fn clear_recorded(repo: Repo) =
     if repo.recorder != () => cell.set(repo.recorder, [])
 
 share fn record_event(repo: Repo, sql: String, params: [Any], duration_ms: Int, row_count: Int, tag: String) = {
-    let entry: QueryRecord = { sql, params, duration_ms, rows: row_count, tag }
+    let entry: QueryRecord = { sql: sql, params: params, duration_ms: duration_ms, rows: row_count, tag: tag }
     if repo.recorder != () => {
         cell.update(repo.recorder, (xs) => xs + [entry])
     }

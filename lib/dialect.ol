@@ -313,8 +313,8 @@ fn table_with_alias(query: Query) -> String =
     else => `${quote_ident(query.table)} AS ${quote_ident(query.alias)}`
 
 share fn to_sql(query: Query, dialect: Dialect) -> CompiledSql = {
-    let (sql, final_state) = compile_select(query, { dialect, params: [] })
-    { sql, params: final_state.params }
+    let (sql, final_state) = compile_select(query, { dialect: dialect, params: [] })
+    { sql: sql, params: final_state.params }
 }
 
 share fn compile_count(query: Query, dialect: Dialect) -> CompiledSql = {
@@ -322,11 +322,11 @@ share fn compile_count(query: Query, dialect: Dialect) -> CompiledSql = {
     if query.distinct || len(query.group_by) > 0 => {
         // PostgreSQL has no `table.*` in a grouped select.
         let counted = if len(query.select) == 0 && len(query.group_by) > 0 => { ...stripped, select: query.group_by } else => stripped
-        let (inner_sql, s1) = compile_select(counted, { dialect, params: [] })
+        let (inner_sql, s1) = compile_select(counted, { dialect: dialect, params: [] })
         { sql: `SELECT COUNT(*) AS "count" FROM (${inner_sql}) AS "_orm_count"`, params: s1.params }
     } else => {
         let count_q = { ...stripped, select: [Agg("COUNT", ())] }
-        let (c_sql, s2) = compile_select(count_q, { dialect, params: [] })
+        let (c_sql, s2) = compile_select(count_q, { dialect: dialect, params: [] })
         { sql: c_sql, params: s2.params }
     }
 }
@@ -338,7 +338,7 @@ fn col_kind_of(schema, col_name: String) -> String = {
 
 share fn compile_insert(schema, data: Map, dialect: Dialect, returning: Bool = true) -> CompiledSql = {
     let cols = map_keys(data)
-    let mut cur: CompilerState = { dialect, params: [] }
+    let mut cur: CompilerState = { dialect: dialect, params: [] }
     let mut col_sqls = []
     let mut val_sqls = []
     for col in cols {
@@ -351,7 +351,7 @@ share fn compile_insert(schema, data: Map, dialect: Dialect, returning: Bool = t
     let ret = if returning => " RETURNING *" else => ""
     let sql = if len(cols) == 0 => `INSERT INTO ${quote_ident(schema.table)} DEFAULT VALUES${ret}`
         else => `INSERT INTO ${quote_ident(schema.table)} (${join(col_sqls, ", ")}) VALUES (${join(val_sqls, ", ")})${ret}`
-    { sql, params: cur.params }
+    { sql: sql, params: cur.params }
 }
 
 share fn compile_insert_many(schema, cols: [String], rows: [Map], dialect: Dialect) -> CompiledSql = {
@@ -368,12 +368,12 @@ share fn compile_insert_many(schema, cols: [String], rows: [Map], dialect: Diale
         },
         "postgres" => map(range(0, len(rows)), (r) => "(" + join(map(range(1, width + 1), (i) => `$${r * width + i}`), ", ") + ")"),
     }
-    { sql: `INSERT INTO ${quote_ident(schema.table)} (${join(map(cols, quote_ident), ", ")}) VALUES ${join(tuples, ", ")}`, params }
+    { sql: `INSERT INTO ${quote_ident(schema.table)} (${join(map(cols, quote_ident), ", ")}) VALUES ${join(tuples, ", ")}`, params: params }
 }
 
 share fn compile_update(schema, data: Map, pk_value, lock_value, dialect: Dialect, returning: Bool = true) -> CompiledSql = {
     let cols = map_keys(data)
-    let mut cur: CompilerState = { dialect, params: [] }
+    let mut cur: CompilerState = { dialect: dialect, params: [] }
     let mut sets = []
     for col in cols {
         let raw = normalize_param_value(dialect, col_kind_of(schema, col), map_get(data, col))
@@ -427,14 +427,14 @@ share fn on_conflict_sql(schema, conflict_cols: [String], update_cols: [String])
 }
 
 share fn compile_delete_by_pk(schema, pk_value, dialect: Dialect) -> CompiledSql = {
-    let (ph, s1) = push_param({ dialect, params: [] }, pk_value)
+    let (ph, s1) = push_param({ dialect: dialect, params: [] }, pk_value)
     { sql: `DELETE FROM ${quote_ident(schema.table)} WHERE ${quote_ident(schema.pk)} = ${ph}`, params: s1.params }
 }
 
 share fn compile_update_all(query: Query, updates: Map, dialect: Dialect) -> CompiledSql = {
     let schema = query.schema
     let cols = map_keys(updates)
-    let mut cur: CompilerState = { dialect, params: [] }
+    let mut cur: CompilerState = { dialect: dialect, params: [] }
     let mut sets = []
     for col in cols {
         let raw = normalize_param_value(dialect, col_kind_of(schema, col), map_get(updates, col))
@@ -453,11 +453,11 @@ share fn compile_update_all(query: Query, updates: Map, dialect: Dialect) -> Com
         }
         sql = `${sql} WHERE ${join(w_parts, " AND ")}`
     }
-    { sql, params: cur.params }
+    { sql: sql, params: cur.params }
 }
 
 share fn compile_delete_all(query: Query, dialect: Dialect) -> CompiledSql = {
-    let mut cur: CompilerState = { dialect, params: [] }
+    let mut cur: CompilerState = { dialect: dialect, params: [] }
     let wheres = effective_wheres(query)
     let mut sql = `DELETE FROM ${table_with_alias(query)}`
     if len(wheres) > 0 => {
@@ -469,5 +469,5 @@ share fn compile_delete_all(query: Query, dialect: Dialect) -> CompiledSql = {
         }
         sql = `${sql} WHERE ${join(w_parts, " AND ")}`
     }
-    { sql, params: cur.params }
+    { sql: sql, params: cur.params }
 }

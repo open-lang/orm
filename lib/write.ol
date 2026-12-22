@@ -171,7 +171,7 @@ fn write_many(repo: Repo, schema, rows: [Map], suffix: String, tag: String) -> R
         let mut idx = 0
         while idx < len(rows) {
             let stop = min(len(rows), idx + chunk_size)
-            let compiled = compile_insert_many(schema, cols, rows[idx..stop], tx.dialect)
+            let compiled = compile_insert_many(schema, cols, col.slice(rows, idx, stop), tx.dialect)
             written = written + exec_raw(tx, compiled.sql + suffix, compiled.params, tag)?
             idx = stop
         }

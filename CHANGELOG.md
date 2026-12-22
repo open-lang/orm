@@ -10,6 +10,7 @@ New:
 
 Changed:
 
+- Runs on the released olang 1.1.3. The first version used field shorthand and slices, which 1.1.3 does not have, and stopped with a parse error.
 - A column with a `default` and no `not_null` can be `()` in the struct.
 - A String in a `col_json` column is stored as a JSON string. It was taken for JSON text, and a plain word could not be read back.
 - `or_where` is everything before it OR the new condition. It used to turn the ANDs before it into ORs.

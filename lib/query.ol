@@ -43,7 +43,7 @@ share type Query = {
 }
 
 share fn from(schema) -> Query = {
-    schema,
+    schema: schema,
     table: schema.table,
     alias: schema.alias ?? (),
     select: [],
@@ -86,7 +86,7 @@ fn add_join(query: Query, kind: JoinKind, target_schema, on_expr: Expr) -> Query
     {
         ...query,
         joins: query.joins + [{
-            kind,
+            kind: kind,
             table: target_schema.table,
             alias: target_schema.alias ?? (),
             on: on_expr,
@@ -118,7 +118,7 @@ share fn offset(query: Query, count: Int) -> Query =
     { ...query, offset: count }
 
 share fn with_cte(query: Query, name: String, subquery: Query) -> Query =
-    { ...query, ctes: query.ctes + [{ name, query: subquery }] }
+    { ...query, ctes: query.ctes + [{ name: name, query: subquery }] }
 
 share fn with_deleted(query: Query) -> Query =
     { ...query, include_deleted: true, only_deleted: false }
@@ -130,10 +130,10 @@ share fn for_update(query: Query) -> Query =
     { ...query, for_update: true }
 
 share fn preload(query: Query, path: String) -> Query =
-    { ...query, preloads: query.preloads + [{ path, scope: () }] }
+    { ...query, preloads: query.preloads + [{ path: path, scope: () }] }
 
 share fn preload_with(query: Query, path: String, scope_fn) -> Query =
-    { ...query, preloads: query.preloads + [{ path, scope: scope_fn }] }
+    { ...query, preloads: query.preloads + [{ path: path, scope: scope_fn }] }
 
 share fn after_cursor(query: Query, values: [Any]) -> Query =
     { ...query, cursor: values }

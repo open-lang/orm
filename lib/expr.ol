@@ -95,13 +95,13 @@ share fn as_alias(target, alias_name: String) -> Expr = Alias(to_col_expr(target
 share fn asc(target, nulls: "FIRST" | "LAST" | () = ()) -> OrderTerm = {
     expr: to_col_expr(target),
     direction: "ASC",
-    nulls,
+    nulls: nulls,
 }
 
 share fn desc(target, nulls: "FIRST" | "LAST" | () = ()) -> OrderTerm = {
     expr: to_col_expr(target),
     direction: "DESC",
-    nulls,
+    nulls: nulls,
 }
 
 share fn in_subquery(column, subquery) -> Expr = InSubquery(to_col_ref(column), subquery)

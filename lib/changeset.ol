@@ -30,7 +30,7 @@ fn as_map(value) -> Map = {
 }
 
 share fn new_changeset(schema, params = #{}) -> Changeset = {
-    schema,
+    schema: schema,
     action: "insert",
     original: (),
     params: as_map(params),
@@ -54,7 +54,7 @@ share fn change(existing, schema, params = #{}) -> Changeset = {
         }
     }
     {
-        schema,
+        schema: schema,
         action: "update",
         original: existing,
         params: param_map,
@@ -215,13 +215,13 @@ share fn validate_custom(cs: Changeset, field: String, predicate, message: Strin
 }
 
 share fn unique_constraint(cs: Changeset, field: String, message: String = "has already been taken") -> Changeset =
-    { ...cs, constraints: cs.constraints + [{ kind: "unique", field, name: field, message }] }
+    { ...cs, constraints: cs.constraints + [{ kind: "unique", field: field, name: field, message: message }] }
 
 share fn foreign_key_constraint(cs: Changeset, field: String, message: String = "does not exist") -> Changeset =
-    { ...cs, constraints: cs.constraints + [{ kind: "foreign_key", field, name: field, message }] }
+    { ...cs, constraints: cs.constraints + [{ kind: "foreign_key", field: field, name: field, message: message }] }
 
 share fn check_constraint(cs: Changeset, field: String, name: String, message: String = "is invalid") -> Changeset =
-    { ...cs, constraints: cs.constraints + [{ kind: "check", field, name, message }] }
+    { ...cs, constraints: cs.constraints + [{ kind: "check", field: field, name: name, message: message }] }
 
 fn constraint_matches(spec: ConstraintSpec, kind: String, target: String, table_name: String) -> Bool = {
     if spec.kind != kind => return false

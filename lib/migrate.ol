@@ -336,7 +336,7 @@ share fn diff_schemas(old_schemas: [Any], new_schemas: [Any], dialect: Dialect) 
         }
     }
 
-    { ops, statements, destructive }
+    { ops: ops, statements: statements, destructive: destructive }
 }
 
 share fn has_destructive_ops(plan: MigrationPlan) -> Bool =
