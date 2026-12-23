@@ -24,6 +24,7 @@ share type Repo = {
     slow_ms: Int,
     timeout_ms: Int | (),
     recorder: Any,
+    driver: Any,
 }
 
 fn schema_map_from_list(schemas: [Any]) -> Map = {
@@ -44,18 +45,26 @@ share fn sqlite_repo(conn, opts = {}) -> Repo = {
     slow_ms: opts.slow_ms ?? 0,
     timeout_ms: opts.timeout_ms ?? (),
     recorder: (),
+    driver: (),
 }
 
+/// A repo on a pool from `pg.connect`. `opts.driver` is olang's `pg` module,
+/// passed in because olang 1.1.3 does not have it and naming it here would
+/// fail `olang check` there.
 share fn postgres_repo(pool, opts = {}) -> Repo = {
-    dialect: "postgres",
-    conn: pool,
-    is_tx: false,
-    tx_depth: 0,
-    schemas: schema_map_from_list(opts.schemas ?? []),
-    log: opts.log ?? (),
-    slow_ms: opts.slow_ms ?? 0,
-    timeout_ms: opts.timeout_ms ?? (),
-    recorder: (),
+    if opts.driver == () => raise("postgres_repo: pass olang's pg module as the driver: postgres_repo(pool, { driver: pg })")
+    {
+        dialect: "postgres",
+        conn: pool,
+        is_tx: false,
+        tx_depth: 0,
+        schemas: schema_map_from_list(opts.schemas ?? []),
+        log: opts.log ?? (),
+        slow_ms: opts.slow_ms ?? 0,
+        timeout_ms: opts.timeout_ms ?? (),
+        recorder: (),
+        driver: opts.driver,
+    }
 }
 
 share fn with_schemas(repo: Repo, schemas: [Any]) -> Repo = {
@@ -93,7 +102,7 @@ share fn exec_raw(repo: Repo, sql: String, params: [Any] = [], tag: String = "ex
     let raw_res = match repo.dialect {
         "sqlite" => if repo.timeout_ms != () => db.execute(repo.conn, sql, params, #{ "timeout_ms": repo.timeout_ms })
             else => db.execute(repo.conn, sql, params),
-        "postgres" => pg.execute(repo.conn, sql, params),
+        "postgres" => (repo.driver.execute)(repo.conn, sql, params),
     }
     let elapsed = time.now_ms() - started
     match raw_res {
@@ -113,7 +122,7 @@ share fn query_raw_maps(repo: Repo, sql: String, params: [Any] = [], tag: String
     let raw_res = match repo.dialect {
         "sqlite" => if repo.timeout_ms != () => db.query(repo.conn, sql, params, #{ "timeout_ms": repo.timeout_ms })
             else => db.query(repo.conn, sql, params),
-        "postgres" => pg.query(repo.conn, sql, params),
+        "postgres" => (repo.driver.query)(repo.conn, sql, params),
     }
     let elapsed = time.now_ms() - started
     match raw_res {
@@ -133,7 +142,7 @@ share fn query_raw_one_map(repo: Repo, sql: String, params: [Any] = [], tag: Str
     let raw_res = match repo.dialect {
         "sqlite" => if repo.timeout_ms != () => db.query_one(repo.conn, sql, params, #{ "timeout_ms": repo.timeout_ms })
             else => db.query_one(repo.conn, sql, params),
-        "postgres" => pg.query_one(repo.conn, sql, params),
+        "postgres" => (repo.driver.query_one)(repo.conn, sql, params),
     }
     let elapsed = time.now_ms() - started
     match raw_res {

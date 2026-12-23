@@ -254,7 +254,7 @@ share fn transaction(repo: Repo, body) -> Result<Any, OrmError> = {
                 let tx_repo = { ...repo, conn: tx_conn, is_tx: true, tx_depth: 1 }
                 body(tx_repo)
             }),
-            "postgres" => pg.transaction(repo.conn, (tx_conn) => {
+            "postgres" => (repo.driver.transaction)(repo.conn, (tx_conn) => {
                 let tx_repo = { ...repo, conn: tx_conn, is_tx: true, tx_depth: 1 }
                 body(tx_repo)
             }),

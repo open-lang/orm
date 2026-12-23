@@ -116,7 +116,8 @@ A program packaged with `olang build --app` has to use `define_table`. olang
 ## Repos
 
 A repo is a connection with the schemas it knows. `sqlite_repo` takes what
-`db.open` answers and `postgres_repo` takes what `pg.connect` answers.
+`db.open` answers. `postgres_repo` takes what `pg.connect` answers, and the `pg`
+module itself: `postgres_repo(pool, { driver: pg, schemas: [USERS] })`.
 `sqlite_memory` opens a database in memory, turns foreign keys on and creates
 the tables.
 

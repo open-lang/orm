@@ -348,7 +348,7 @@ share fn plan_to_step(plan: MigrationPlan) -> [String] =
 fn run_steps(repo: Repo, steps: [[String]]) -> Result<Int, OrmError> = {
     let res = match repo.dialect {
         "sqlite" => db.migrate(repo.conn, steps),
-        "postgres" => pg.migrate(repo.conn, steps),
+        "postgres" => (repo.driver.migrate)(repo.conn, steps),
     }
     match res {
         Ok(version) => Ok(version),
