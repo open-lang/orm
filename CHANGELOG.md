@@ -10,8 +10,8 @@ New:
 
 Changed:
 
-- `postgres_repo` takes olang's `pg` module as `driver`: `postgres_repo(pool, { driver: pg })`. orm no longer names the module itself, so `olang check` passes on olang 1.1.3, which does not have it.
-- Runs on the released olang 1.1.3. The first version used field shorthand and slices, which 1.1.3 does not have, and stopped with a parse error.
+- Needs olang 1.2.0 or newer.
+- `postgres_repo` runs through olang's `pg` module, or through the `driver` it is given, which is how a test runs without a server.
 - A column with a `default` and no `not_null` can be `()` in the struct.
 - A String in a `col_json` column is stored as a JSON string. It was taken for JSON text, and a plain word could not be read back.
 - `or_where` is everything before it OR the new condition. It used to turn the ANDs before it into ORs.

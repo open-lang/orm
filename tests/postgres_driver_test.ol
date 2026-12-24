@@ -1,5 +1,5 @@
 //! A PostgreSQL repo runs its SQL through the driver it is given. The driver
-//! here only records, so this runs on an olang without the `pg` module.
+//! here only records, so this runs without a server.
 
 use index { define_table, col_int, col_text, postgres_repo, from, where, eq, all, transaction, migrate, raw_execute, raw_query_one }
 
@@ -26,9 +26,8 @@ test "a PostgreSQL repo runs through its driver, and inside a transaction on the
     assert_eq(cell.get(calls), ["query on pool", "query_one on pool", "transaction on pool", "execute on tx", "migrate on pool"])
 }
 
-test "postgres_repo without a driver says what to pass" {
-    match attempt(() => postgres_repo("pool")) {
-        Ok(_) => assert_true(false),
-        Err(why) => assert_true(str.contains(to_string(why), "{ driver: pg }")),
-    }
+test "postgres_repo without a driver runs through olang's pg module" {
+    let repo = postgres_repo("pool")
+    assert_eq(repo.driver.query, pg.query)
+    assert_eq(repo.driver.transaction, pg.transaction)
 }

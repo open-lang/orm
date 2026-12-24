@@ -48,11 +48,9 @@ share fn sqlite_repo(conn, opts = {}) -> Repo = {
     driver: (),
 }
 
-/// A repo on a pool from `pg.connect`. `opts.driver` is olang's `pg` module,
-/// passed in because olang 1.1.3 does not have it and naming it here would
-/// fail `olang check` there.
+/// A repo on a pool from `pg.connect`. `opts.driver` stands in for olang's
+/// `pg` module, for a test that has no server.
 share fn postgres_repo(pool, opts = {}) -> Repo = {
-    if opts.driver == () => raise("postgres_repo: pass olang's pg module as the driver: postgres_repo(pool, { driver: pg })")
     {
         dialect: "postgres",
         conn: pool,
@@ -63,7 +61,7 @@ share fn postgres_repo(pool, opts = {}) -> Repo = {
         slow_ms: opts.slow_ms ?? 0,
         timeout_ms: opts.timeout_ms ?? (),
         recorder: (),
-        driver: opts.driver,
+        driver: opts.driver ?? pg,
     }
 }
 

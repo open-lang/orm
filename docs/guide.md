@@ -108,7 +108,7 @@ and `olang check` does not know its columns. A condition or an order on a
 misspelled `USERS.c.emial` stops the program with an error when it runs.
 
 A program packaged with `olang build --app` has to use `define_table`. olang
-1.1.3 does not find imported macros in the binary.
+1.2.0 does not find imported macros in the binary.
 
 `@model` goes on a struct you wrote yourself and adds only `decode_…` and
 `encode_…`, for rows that come from raw SQL.
@@ -116,8 +116,8 @@ A program packaged with `olang build --app` has to use `define_table`. olang
 ## Repos
 
 A repo is a connection with the schemas it knows. `sqlite_repo` takes what
-`db.open` answers. `postgres_repo` takes what `pg.connect` answers, and the `pg`
-module itself: `postgres_repo(pool, { driver: pg, schemas: [USERS] })`.
+`db.open` answers. `postgres_repo` takes what `pg.connect` answers:
+`postgres_repo(pool, { schemas: [USERS] })`.
 `sqlite_memory` opens a database in memory, turns foreign keys on and creates
 the tables.
 

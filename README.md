@@ -43,8 +43,8 @@ for user in unwrap(all(repo, active)) { println(user.name) }
 otc add open-lang/orm
 ```
 
-It needs olang 1.1.3 or newer and has no dependencies. PostgreSQL also needs
-olang's `pg` module, which 1.1.3 does not have: until a release has it, use SQLite.
+It needs olang 1.2.0 or newer and has no dependencies. PostgreSQL goes through
+olang's `pg` module, which is experimental in 1.2.0.
 
 ## What it has
 
@@ -72,7 +72,7 @@ SQLite database. For PostgreSQL they check the SQL text only: nothing here has
 run against a live server yet. That is first on the [roadmap](docs/roadmap.md).
 
 `@schema` does not work yet in a program packaged with `olang build --app`:
-olang 1.1.3 does not find imported macros in the binary, and the program stops
+olang 1.2.0 does not find imported macros in the binary, and the program stops
 when it starts. Use `define_table` for the tables of such a program.
 
 ## Development
