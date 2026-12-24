@@ -67,7 +67,7 @@ The [guide](docs/guide.md) goes through each of them, and
 
 ## Status
 
-Version 0.1. The API can change before 1.0. The tests run against a real
+Version 0.2. The API can change before 1.0. The tests run against a real
 SQLite database. For PostgreSQL they check the SQL text only: nothing here has
 run against a live server yet. That is first on the [roadmap](docs/roadmap.md).
 
