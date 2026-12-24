@@ -5,7 +5,6 @@ it, and the [changelog](../CHANGELOG.md) says what landed.
 
 ## 0.2
 
-- Run the test suite against a live PostgreSQL server. Today the tests only compare the SQL text for it.
 - `timeout_ms` on PostgreSQL. A repo takes the option, and only SQLite reads it.
 - `@schema` in a program packaged with `olang build --app`. The fix belongs in olang, which does not find imported macros in the binary.
 

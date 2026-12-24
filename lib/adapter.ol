@@ -165,11 +165,27 @@ share fn raw_query_one(repo: Repo, sql: String, params: [Any] = []) -> Result<Ma
 share fn raw_execute(repo: Repo, sql: String, params: [Any] = []) -> Result<Int, OrmError> =
     exec_raw(repo, sql, params, "raw_execute")
 
-share fn decode_rows(schema, rows: [Map]) -> Result<[Any], OrmError> = {
+/// The names of a schema's JSON columns.
+share fn json_columns(schema) -> [String] =
+    filter(schema.column_names, (name) => map_get(schema.columns, name).kind == "json")
+
+// `pg` answers a JSON column already parsed and SQLite answers its text,
+// which is what a decoder reads. A parsed String has to be text again, or
+// the decoder would parse it a second time.
+fn json_strings_as_text(repo: Repo, names: [String], row: Map) -> Map = {
+    if repo.dialect != "postgres" => return row
+    fold(names, row, (out, name) => {
+        let value = map_get(out, name)
+        if typeof(value) == "String" => map_set(out, name, unwrap(json.stringify(value))) else => out
+    })
+}
+
+share fn decode_rows(repo: Repo, schema, rows: [Map]) -> Result<[Any], OrmError> = {
     let decoder = schema.decode
+    let names = json_columns(schema)
     let mut out = []
     for row in rows {
-        match decoder(row) {
+        match decoder(json_strings_as_text(repo, names, row)) {
             Ok(rec) => { out = out + [rec] },
             Err(why) => return Err(DecodeFailed(schema.model ?? schema.table, why)),
         }
@@ -177,8 +193,8 @@ share fn decode_rows(schema, rows: [Map]) -> Result<[Any], OrmError> = {
     Ok(out)
 }
 
-share fn decode_one(schema, row: Map) -> Result<Any, OrmError> =
-    match (schema.decode)(row) {
+share fn decode_one(repo: Repo, schema, row: Map) -> Result<Any, OrmError> =
+    match (schema.decode)(json_strings_as_text(repo, json_columns(schema), row)) {
         Ok(rec) => Ok(rec),
         Err(why) => Err(DecodeFailed(schema.model ?? schema.table, why)),
     }
@@ -191,7 +207,7 @@ share fn all_maps(repo: Repo, query: Query) -> Result<[Map], OrmError> = {
 share fn all(repo: Repo, query: Query) -> Result<[Any], OrmError> = {
     let rows = all_maps(repo, query)?
     if len(query.select) > 0 => Ok(rows)
-    else => decode_rows(query.schema, rows)
+    else => decode_rows(repo, query.schema, rows)
 }
 
 share fn one(repo: Repo, query: Query) -> Result<Any, OrmError> = {

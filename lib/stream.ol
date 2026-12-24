@@ -5,7 +5,7 @@ use lib.expr { Expr, Binary, Col, Param, And, Or, IsNull, IsNotNull, asc }
 use lib.schema { Dialect, pk_columns }
 use lib.query { Query, order_by, where, limit, offset }
 use lib.dialect { to_sql }
-use lib.adapter { Repo, count, decode_rows, query_raw_maps, record_event }
+use lib.adapter { Repo, count, decode_rows, json_columns, query_raw_maps, record_event }
 use lib.preload { all_loaded, preload_records }
 use lib.write { insert_all }
 
@@ -161,7 +161,7 @@ share fn each_batch(repo: Repo, query: Query, batch_size: Int, handler, opts = {
                 }
                 if len(raw_rows) == 0 => break
                 let maps = rows_to_maps(col_names, raw_rows)
-                let batch = if len(query.select) > 0 => maps else => match decode_rows(query.schema, maps) {
+                let batch = if len(query.select) > 0 => maps else => match decode_rows(repo, query.schema, maps) {
                     Ok(d) => if len(query.preloads) == 0 => d else => match preload_records(repo, query.schema, d, query.preloads) {
                         Ok(loaded) => loaded,
                         Err(err) => {
@@ -202,6 +202,11 @@ share fn each_batch(repo: Repo, query: Query, batch_size: Int, handler, opts = {
     }
 }
 
+fn frame_value(value, is_json: Bool) =
+    if value == () => ()
+    else if is_json || contains(["JsonObject", "Map", "List"], typeof(value)) => unwrap(json.stringify(value))
+    else => value
+
 share fn all_frame(repo: Repo, query: Query) -> Result<Any, OrmError> = {
     let started = time.now_ms()
     let compiled = to_sql(query, repo.dialect)
@@ -225,8 +230,11 @@ share fn all_frame(repo: Repo, query: Query) -> Result<Any, OrmError> = {
             if len(rows) == 0 => return Ok(ods.frame({}))
             let cols = map_keys(rows[0])
             let mut col_data = #{}
+            // a frame's column holds text and numbers, so JSON goes in as its text
+            let json_names = if len(query.select) == 0 => json_columns(query.schema) else => []
             for col in cols {
-                col_data = map_set(col_data, col, map(rows, (r) => map_get(r, col)))
+                let is_json = contains(json_names, col)
+                col_data = map_set(col_data, col, map(rows, (r) => frame_value(map_get(r, col), is_json)))
             }
             Ok(ods.frame(col_data))
         },

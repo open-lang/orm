@@ -4,6 +4,7 @@
 
 New:
 
+- `tests/postgres_live_test.ol` runs orm on a real PostgreSQL server when `ORM_POSTGRES_URL` names one.
 - `upsert_all` inserts or updates many rows, with several rows to a statement.
 - Primary keys of more than one column, in the DDL, `find`, `update`, `upsert`, `delete` and `diff_schemas`.
 - Rows of a `define_table` schema decode in less than half the time.
@@ -22,6 +23,11 @@ Changed:
 
 Fixed:
 
+- On PostgreSQL, a String in a `col_json` column can be read back. It was parsed as JSON a second time.
+- On PostgreSQL, a foreign key or check violation names its constraint, so `foreign_key_constraint` and `check_constraint` match it. It named the table.
+- On PostgreSQL, a unique violation on `email_alt` no longer goes to a constraint on `email`.
+- On PostgreSQL, `all_frame` takes a table with a JSON column.
+- `upsert` and `upsert_all` insert a row that has no automatic key. On PostgreSQL it could overwrite a row that had been written with an id of its own.
 - `eq` and `neq` with `()`, and `in_list` with a `()` in it, find the NULLs.
 - `in_list` and preloads take more values than SQLite binds in a statement.
 - `count` of a distinct or grouped query, and ordering by an alias.

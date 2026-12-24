@@ -81,7 +81,7 @@ fn preload_one_relation(
             let fk_col = col_ref(target_schema.table, fk, fk_spec.kind)
             let child_q = from(target_schema) |> where(in_list(fk_col, parent_keys)) |> apply_scope(scope_fn)
             let child_rows = all_maps(repo, child_q)?
-            let decoded_children = decode_rows(target_schema, child_rows)?
+            let decoded_children = decode_rows(repo, target_schema, child_rows)?
             let mut child_maps = map(decoded_children, (c) => to_row_map(target_schema, c))
             if len(nested_preloads) > 0 && len(child_maps) > 0 => {
                 child_maps = preload_records(repo, target_schema, child_maps, nested_preloads)?
@@ -113,7 +113,7 @@ fn preload_one_relation(
             let tk_col = col_ref(target_schema.table, target_key, tk_spec.kind)
             let target_q = from(target_schema) |> where(in_list(tk_col, fk_values)) |> apply_scope(scope_fn)
             let target_rows = all_maps(repo, target_q)?
-            let decoded_targets = decode_rows(target_schema, target_rows)?
+            let decoded_targets = decode_rows(repo, target_schema, target_rows)?
             let mut target_maps = map(decoded_targets, (t) => to_row_map(target_schema, t))
             if len(nested_preloads) > 0 && len(target_maps) > 0 => {
                 target_maps = preload_records(repo, target_schema, target_maps, nested_preloads)?
@@ -155,7 +155,7 @@ fn preload_one_relation(
                 |> apply_scope(scope_fn)
             let compiled = to_sql(m2m_q, repo.dialect)
             let joined_rows = query_raw_maps(repo, compiled.sql, compiled.params, "preload_m2m")?
-            let decoded_targets = decode_rows(target_schema, joined_rows)?
+            let decoded_targets = decode_rows(repo, target_schema, joined_rows)?
             let mut target_maps = map(range(0, len(decoded_targets)), (i) => {
                 let tm = to_row_map(target_schema, decoded_targets[i])
                 map_set(tm, OWNER_KEY_ALIAS, map_get(joined_rows[i], OWNER_KEY_ALIAS))
@@ -207,7 +207,7 @@ share fn preload_records(repo: Repo, schema, records: [Any], preloads: [PreloadS
 share fn all_loaded(repo: Repo, query: Query) -> Result<[Any], OrmError> = {
     let rows = all_maps(repo, query)?
     if len(query.select) > 0 => return Ok(rows)
-    let decoded = decode_rows(query.schema, rows)?
+    let decoded = decode_rows(repo, query.schema, rows)?
     if len(query.preloads) == 0 => Ok(decoded)
     else => preload_records(repo, query.schema, decoded, query.preloads)
 }

@@ -83,6 +83,13 @@ tools/verify.sh
 
 It checks the types, runs the tests and runs the example.
 
+The PostgreSQL tests need a server, and do nothing without one. They make
+databases of their own on it and drop them:
+
+```bash
+ORM_POSTGRES_URL=postgres://postgres:secret@127.0.0.1:5432/postgres olang test
+```
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

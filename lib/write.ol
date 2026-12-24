@@ -61,7 +61,7 @@ share fn insert(repo: Repo, cs: Changeset) -> Result<Any, OrmError> = {
     match row_res {
         Err(err) => Err(apply_db_error(cs, err)),
         Ok(row) => if row == () => Err(NotFound(cs.schema.table))
-            else => decode_one(cs.schema, row),
+            else => decode_one(repo, cs.schema, row),
     }
 }
 
@@ -88,7 +88,7 @@ share fn update(repo: Repo, cs: Changeset) -> Result<Any, OrmError> = {
                 if lock_col != () => return Err(StaleRecord(cs.schema.table, pk_val))
                 return Err(NotFound(`${cs.schema.table}/${show(pk_val)}`))
             }
-            decode_one(cs.schema, row)
+            decode_one(repo, cs.schema, row)
         },
     }
 }
@@ -109,10 +109,21 @@ fn without(data: Map, dropped: String | ()) -> Map = {
     fold(map_keys(data), #{}, (kept, name) => if name == dropped => kept else => map_set(kept, name, map_get(data, name)))
 }
 
+// A row that leaves its automatic key to the database is new, so it goes in
+// without ON CONFLICT. PostgreSQL's sequence does not see the ids that rows
+// brought themselves: it can hand out one that is taken, and ON CONFLICT
+// would overwrite that row. This way it is a UniqueViolation.
+fn is_new_row(schema, given: [String], conflict_cols: [String]) -> Bool =
+    len(conflict_cols) == 1 && !contains(given, conflict_cols[0]) && {
+        let spec = map_get(schema.columns, conflict_cols[0])
+        spec != () && spec.pk && spec.auto
+    }
+
 share fn upsert(repo: Repo, cs: Changeset, opts = {}) -> Result<Any, OrmError> = {
     if !cs.valid => return Err(ValidationFailed(cs.errors))
     let conflict_cols = opts.conflict ?? pk_columns(cs.schema)
     if len(conflict_cols) == 0 => return Err(DecodeFailed(cs.schema.table, "upsert needs conflict columns: the table has no primary key"))
+    if is_new_row(cs.schema, map_keys(cs.changes), conflict_cols) => return insert(repo, cs)
     check_types(cs.schema, cs.changes)?
     let targets = upsert_targets(cs.schema, map_keys(cs.changes), conflict_cols, opts.set ?? ())
     let update_cols = if len(targets) == 0 => conflict_cols else => targets
@@ -121,7 +132,7 @@ share fn upsert(repo: Repo, cs: Changeset, opts = {}) -> Result<Any, OrmError> =
     match query_raw_one_map(repo, compiled.sql, compiled.params, "upsert") {
         Err(err) => Err(apply_db_error(cs, err)),
         Ok(row) => if row == () => Err(NotFound(cs.schema.table))
-            else => decode_one(cs.schema, row),
+            else => decode_one(repo, cs.schema, row),
     }
 }
 
@@ -207,7 +218,8 @@ share fn upsert_all(repo: Repo, schema, items: [Map], opts = {}) -> Result<Int, 
     for shape in map_keys(fold(shapes, #{}, (seen, each) => map_set(seen, each, true))) {
         let group = map(filter(range(0, len(unique)), (i) => shapes[i] == shape), (i) => unique[i])
         let targets = upsert_targets(schema, map_keys(group[0]), conflict_cols, opts.set ?? ())
-        writes = writes + [(prepared_rows(schema, group)?, " " + on_conflict_sql(schema, conflict_cols, targets))]
+        let suffix = if is_new_row(schema, map_keys(group[0]), conflict_cols) => "" else => " " + on_conflict_sql(schema, conflict_cols, targets)
+        writes = writes + [(prepared_rows(schema, group)?, suffix)]
     }
     transaction(repo, (tx) => {
         let mut written = 0

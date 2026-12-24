@@ -93,7 +93,11 @@ fn extract_sqlstate(message: String) -> String = {
     if end < 0 => "" else => str.substring(rest, 0, end)
 }
 
-fn extract_pg_target(message: String) -> String = {
+// The constraint a message names, or else the first name in it: the column,
+// for a NULL. A foreign key's and a check's message name the table first.
+fn extract_pg_target(text: String) -> String = {
+    let named = after_marker(text, " constraint ")
+    let message = if str.starts_with(named, "\"") => named else => text
     let first_q = str.index_of(message, "\"")
     if first_q < 0 => return "constraint"
     let after_q = str.substring(message, first_q + 1, str.length(message))

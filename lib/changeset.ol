@@ -223,12 +223,29 @@ share fn foreign_key_constraint(cs: Changeset, field: String, message: String = 
 share fn check_constraint(cs: Changeset, field: String, name: String, message: String = "is invalid") -> Changeset =
     { ...cs, constraints: cs.constraints + [{ kind: "check", field: field, name: name, message: message }] }
 
-fn constraint_matches(spec: ConstraintSpec, kind: String, target: String, table_name: String) -> Bool = {
+// The column in a name PostgreSQL gives a constraint, "users_email_key", when
+// the table has that column.
+fn column_in_constraint(target: String, schema) = {
+    let prefix = `${schema.table}_`
+    for ending in ["_key", "_fkey", "_check"] {
+        if str.starts_with(target, prefix) && str.ends_with(target, ending) => {
+            let middle = str.substring(target, str.length(prefix), str.length(target) - str.length(ending))
+            if contains(schema.column_names, middle) => return middle
+        }
+    }
+    ()
+}
+
+fn constraint_matches(spec: ConstraintSpec, kind: String, target: String, schema) -> Bool = {
+    let table_name = schema.table
     if spec.kind != kind => return false
     // SQLite names the columns: "users.email" or "users.org_id, users.slug".
     if kind == "unique" && str.contains(target, ".") =>
         return contains(map(str.split(target, ","), str.trim), `${table_name}.${spec.field}`)
     let qualified = `${table_name}.${spec.field}`
+    if target == spec.name => return true
+    let column = column_in_constraint(target, schema)
+    if column != () => return spec.field == column
     let lower_target = str.to_lower(target)
     str.contains(lower_target, str.to_lower(qualified))
         || str.contains(lower_target, str.to_lower(spec.name))
@@ -244,7 +261,7 @@ share fn apply_db_error(cs: Changeset, error: OrmError) -> OrmError = {
         _ => return error,
     }
     for spec in cs.constraints {
-        if constraint_matches(spec, kind, target, cs.schema.table) => {
+        if constraint_matches(spec, kind, target, cs.schema) => {
             let updated = add_error(cs, spec.field, spec.message)
             return ValidationFailed(updated.errors)
         }

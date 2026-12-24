@@ -7,7 +7,7 @@ use index {
     and_, or_, not_, raw_expr, count_all, as_alias, asc, desc, in_subquery, exists_subquery,
     to_sql, compile_count, compile_insert, compile_insert_many,
     compile_update, compile_upsert, compile_delete_by_pk,
-    classify_db_error, format_error,
+    classify_db_error, ForeignKeyViolation, format_error,
 }
 
 let USERS = define_table({
@@ -149,6 +149,10 @@ test "error classifier normalizes SQLite and Postgres errors" {
     let to = classify_db_error("sqlite", "db.query: timed out after 500 ms")
     assert_true(str.contains(format_error(to), "500"))
 
+    match classify_db_error("postgres", "insert or update on table \"pets\" violates foreign key constraint \"pets_person_id_fkey\" [SQLSTATE 23503]") {
+        ForeignKeyViolation(target, _) => assert_eq(target, "pets_person_id_fkey"),
+        other => assert_eq(other, "a ForeignKeyViolation"),
+    }
     let pg_u = classify_db_error("postgres", "duplicate key value violates unique constraint \"users_email_key\" [SQLSTATE 23505]")
     assert_true(str.contains(format_error(pg_u), "users_email_key"))
 
