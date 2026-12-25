@@ -1,9 +1,9 @@
 [package]
 name = "orm"
-version = "0.2.0"
+version = "0.3.0"
 authors = []
 license = "MIT"
-olang = "1.2.0"
+olang = "1.2.2"
 
 [check]
 promote = ["exhaustiveness", "shape", "shadow"]

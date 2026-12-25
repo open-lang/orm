@@ -107,8 +107,9 @@ string, so pass the value itself and not JSON text.
 and `olang check` does not know its columns. A condition or an order on a
 misspelled `USERS.c.emial` stops the program with an error when it runs.
 
-A program packaged with `olang build --app` has to use `define_table`. olang
-1.2.0 does not find imported macros in the binary.
+A program packaged with `olang build --app` can use `@schema` in its main file
+only. In a module the main file imports it has to use `define_table`, because
+olang 1.2.2 does not find imported macros there.
 
 `@model` goes on a struct you wrote yourself and adds only `decode_…` and
 `encode_…`, for rows that come from raw SQL.

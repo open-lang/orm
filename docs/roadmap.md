@@ -3,10 +3,10 @@
 What orm still has to do. An item leaves this file in the change that lands
 it, and the [changelog](../CHANGELOG.md) says what landed.
 
-## 0.3
+## 0.4
 
 - `timeout_ms` on PostgreSQL. A repo takes the option, and only SQLite reads it.
-- `@schema` in a program packaged with `olang build --app`. The fix belongs in olang, which does not find imported macros in the binary.
+- `@schema` in a module of a program packaged with `olang build --app`. It works in the main file only. The fix belongs in olang, which does not find a macro that such a module imports.
 
 ## Later
 

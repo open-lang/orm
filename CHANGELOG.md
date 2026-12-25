@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Needs olang 1.2.2 or newer.
+- The README says where `@schema` works in a packaged program: in the main file. It said it never does.
+
 ## 0.2.0
 
 New:
